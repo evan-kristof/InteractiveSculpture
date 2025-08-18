@@ -1,5 +1,25 @@
-#ifndef HX711_h
-#define HX711_h
+/**
+ * HX711 Load Cell Amplifier Library Header
+ * 
+ * This library provides an interface for the HX711 24-bit analog-to-digital converter
+ * used with load cell sensors. It handles the communication protocol and provides
+ * methods for reading weight data and calibration.
+ * 
+ * Features:
+ * - 24-bit ADC reading
+ * - Configurable gain settings (128, 64, 32)
+ * - Tare functionality for zero calibration
+ * - Scale calibration for weight conversion
+ * - Power management functions
+ * 
+ * @author Bogdan Necula (Original)
+ * @version 1.0
+ * @date 2018
+ * @license MIT License
+ */
+
+#ifndef HX771_H
+#define HX771_H
 
 #if ARDUINO >= 100
 #include "Arduino.h"
@@ -7,59 +27,98 @@
 #include "WProgram.h"
 #endif
 
-class HX711{
+/**
+ * HX711 class for load cell amplifier communication
+ */
+class HX711
+{
   private:
     byte PD_SCK;  // Power Down and Serial Clock Input Pin
     byte DOUT;    // Serial Data Output Pin
-    byte GAIN;    // amplification factor
-    long OFFSET;  // used for tare weight
-    float SCALE;  // used to return weight in grams, kg, ounces, whatever
+    byte GAIN;    // Amplification factor
+    long OFFSET;  // Used for tare weight
+    float SCALE;  // Used to return weight in desired units
 
   public:
-    // define clock and data pin, channel, and gain factor
-    // channel selection is made by passing the appropriate gain: 128 or 64 for channel A, 32 for channel B
-    // gain: 128 or 64 for channel A; channel B works with 32 gain factor only
+    /**
+     * Constructor - define clock and data pin, channel, and gain factor
+     * @param dout Data output pin
+     * @param pd_sck Power down and serial clock input pin
+     * @param gain Gain factor: 128 or 64 for channel A, 32 for channel B
+     */
     HX711(byte dout, byte pd_sck, byte gain = 128);
 
+    /**
+     * Destructor
+     */
     virtual ~HX711();
 
-    // check if HX711 is ready
-    // from the datasheet: When output data is not ready for retrieval, digital output pin DOUT is high. Serial clock
-    // input PD_SCK should be low. When DOUT goes to low, it indicates data is ready for retrieval.
+    /**
+     * Check if HX711 is ready for data retrieval
+     * @return true if data is ready, false otherwise
+     */
     bool is_ready();
 
-    // set the gain factor; takes effect only after a call to read()
-    // channel A can be set for a 128 or 64 gain; channel B has a fixed 32 gain
-    // depending on the parameter, the channel is also set to either A or B
+    /**
+     * Set the gain factor (takes effect after next read())
+     * @param gain Gain factor: 128 or 64 for channel A, 32 for channel B
+     */
     void set_gain(byte gain = 128);
 
-    // waits for the chip to be ready and returns a reading
+    /**
+     * Wait for chip to be ready and return a reading
+     * @return Raw ADC reading
+     */
     long read();
 
-    // returns an average reading; times = how many times to read
+    /**
+     * Return average reading from multiple samples
+     * @param times Number of readings to average
+     * @return Average raw reading
+     */
     long read_average(byte times = 10);
 
-    // returns (read_average() - OFFSET), that is the current value without the tare weight; times = how many readings to do
+    /**
+     * Return calibrated value (reading - offset)
+     * @param times Number of readings to average
+     * @return Calibrated value
+     */
     double get_value(byte times = 1);
 
-    // returns get_value() divided by SCALE, that is the raw value divided by a value obtained via calibration
-    // times = how many readings to do
+    /**
+     * Return weight in calibrated units
+     * @param times Number of readings to average
+     * @return Weight in calibrated units
+     */
     float get_units(byte times = 1);
 
-    // set the OFFSET value for tare weight; times = how many times to read the tare value
+    /**
+     * Set the offset value for tare weight
+     * @param times Number of times to read tare value
+     */
     void tare(byte times = 10);
 
-    // set the SCALE value; this value is used to convert the raw data to "human readable" data (measure units)
-    void set_scale(float scale = 1.f);
+    /**
+     * Set the scale value for unit conversion
+     * @param scale Scale factor obtained through calibration
+     */
+    void set_scale(float scale = 1.0f);
 
-    // set OFFSET, the value that's subtracted from the actual reading (tare weight)
+    /**
+     * Set the offset value
+     * @param offset Offset value
+     */
     void set_offset(long offset = 0);
 
-    // puts the chip into power down mode
+    /**
+     * Put the chip into power down mode
+     */
     void power_down();
 
-    // wakes up the chip after power down mode
+    /**
+     * Wake up the chip from power down mode
+     */
     void power_up();
 };
 
-#endif /* HX711_h */
+#endif /* HX771_H */
