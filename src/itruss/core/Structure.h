@@ -158,6 +158,8 @@ class Structure {
   uint8_t addMemberSensor(uint8_t member);
   /** A load cell at a load point (push pad, hanger). @return sensor index or kNone. */
   uint8_t addLoadSensor(uint8_t loadPoint);
+  /** Forget all sensors (when describing a different sculpture with the same object). */
+  void clearSensors() { sensorCount_ = 0; }
 
   /** Model mode: solve the truss described through truss() and build the estimator. */
   ConfigError begin(uint32_t nowMs = 0);

@@ -1,0 +1,4 @@
+html, body { margin: 0; height: 100%; background: #050608; overflow: hidden; }
+body { font-family: Inter, "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif; color: #e8ecf1; }
+#view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+#hud { position: fixed; inset: 0; pointer-events: none; }
