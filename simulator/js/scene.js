@@ -31,6 +31,7 @@ const GUSSET_WIDTH = 0.050;
 const PLATE_T = 0.004;
 const FLOOR_BOUNCE_DEPTH = 0.6;      // sparks bounce on the floor within this depth
 const LED_GAIN = 5.5;                // LED full duty -> scene radiance (drives the bloom)
+const SHARP_LAYER = 1;               // small glinting parts: drawn by the camera, not by the floor mirror
 
 function seededRandom(seed) {
   let s = seed >>> 0 || 1;
@@ -42,8 +43,12 @@ function seededRandom(seed) {
   };
 }
 
-/** Greyscale noise texture: `streak` > 1 stretches it sideways (brushed metal). */
-function noiseTexture(size, streak, seed, contrast = 1) {
+/**
+ * Greyscale noise texture: `streak` > 1 stretches it sideways (brushed metal). Values lie in
+ * floor..1. A roughness map needs a floor: it multiplies the material's roughness, and where
+ * it dips towards zero the metal turns into a mirror that throws needle-sharp glints.
+ */
+function noiseTexture(size, streak, seed, contrast = 1, floor = 0) {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = size;
   const context = canvas.getContext('2d');
@@ -55,7 +60,7 @@ function noiseTexture(size, streak, seed, contrast = 1) {
     for (let x = 0; x < size; x++) {
       if (x % Math.max(1, Math.round(size / cells)) === 0) value = value * 0.6 + random() * 0.4;
       const fine = random();
-      const v = Math.max(0, Math.min(1, 0.5 + (value * 0.7 + fine * 0.3 - 0.5) * contrast));
+      const v = floor + (1 - floor) * Math.max(0, Math.min(1, 0.5 + (value * 0.7 + fine * 0.3 - 0.5) * contrast));
       const i = (y * size + x) * 4;
       image.data[i] = image.data[i + 1] = image.data[i + 2] = Math.round(v * 255);
       image.data[i + 3] = 255;
@@ -110,7 +115,7 @@ function roundedPolygon(points, radius) {
  * turns it into a fog bank.
  */
 const ClampShader = {
-  uniforms: { tDiffuse: { value: null }, ceiling: { value: 2.2 } },
+  uniforms: { tDiffuse: { value: null }, ceiling: { value: 1.9 } },
   vertexShader: /* glsl */`
     varying vec2 vUv;
     void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
@@ -177,6 +182,7 @@ export class SculptureScene {
     this.scene.background = new THREE.Color(0x050608);
     this.scene.fog = new THREE.Fog(0x050608, 5, 14);
     this.camera = new THREE.PerspectiveCamera(28, 16 / 9, 0.05, 80);
+    this.camera.layers.enable(SHARP_LAYER);
     this.cameraBase = { position: new THREE.Vector3(0.4, 0.95, 4.4), target: new THREE.Vector3(0, 0.52, 0) };
     this.random = seededRandom(options.seed ?? 7);
     this.clock = 0;
@@ -191,7 +197,7 @@ export class SculptureScene {
     this.composer = new EffectComposer(this.renderer, target);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.composer.addPass(new ShaderPass(ClampShader));
-    this.bloom = new UnrealBloomPass(size.clone(), 0.6, 0.42, 0.6);
+    this.bloom = new UnrealBloomPass(size.clone(), 0.5, 0.4, 0.62);
     if (!this.off.has('bloom')) this.composer.addPass(this.bloom);
     this.finish = new ShaderPass(FinishShader);
     if (!this.off.has('finish')) this.composer.addPass(this.finish);
@@ -199,6 +205,7 @@ export class SculptureScene {
     this.resize(size.x, size.y);
 
     this.sculpture = null;
+    this.freeCamera = false;
   }
 
   resize(width, height) {
@@ -211,18 +218,20 @@ export class SculptureScene {
   // ---- materials ----------------------------------------------------------------------------
 
   #materials() {
-    const brushed = noiseTexture(256, 24, 11, 1.0);
+    const grain = noiseTexture(256, 24, 11, 1.0);            // relief of the brushing
+    grain.repeat.set(6, 1);
+    const brushed = noiseTexture(256, 24, 11, 1.0, 0.55);    // ... and how it scatters light
     brushed.repeat.set(6, 1);
-    const speckle = noiseTexture(256, 1, 23, 0.8);
+    const speckle = noiseTexture(256, 1, 23, 0.8, 0.6);
     speckle.repeat.set(3, 3);
     this.mat = {
-      aluminium: new THREE.MeshStandardMaterial({ color: 0xb4b8be, metalness: 1.0, roughness: 0.42, roughnessMap: brushed, bumpMap: brushed, bumpScale: 0.15 }),
-      steel: new THREE.MeshStandardMaterial({ color: 0x1d2024, metalness: 0.85, roughness: 0.48, roughnessMap: speckle }),
-      bolt: new THREE.MeshStandardMaterial({ color: 0xc8ccd3, metalness: 1.0, roughness: 0.36 }),
-      brass: new THREE.MeshStandardMaterial({ color: 0xb8923f, metalness: 1.0, roughness: 0.3, roughnessMap: brushed }),
-      cell: new THREE.MeshStandardMaterial({ color: 0x9ea4ab, metalness: 1.0, roughness: 0.34 }),
+      aluminium: new THREE.MeshStandardMaterial({ color: 0xb4b8be, metalness: 1.0, roughness: 0.5, roughnessMap: brushed, bumpMap: grain, bumpScale: 0.15 }),
+      steel: new THREE.MeshStandardMaterial({ color: 0x1d2024, metalness: 0.85, roughness: 0.6, roughnessMap: speckle }),
+      bolt: new THREE.MeshStandardMaterial({ color: 0xc8ccd3, metalness: 1.0, roughness: 0.46 }),
+      brass: new THREE.MeshStandardMaterial({ color: 0xb8923f, metalness: 1.0, roughness: 0.4, roughnessMap: brushed }),
+      cell: new THREE.MeshStandardMaterial({ color: 0x9ea4ab, metalness: 1.0, roughness: 0.4 }),
       rubber: new THREE.MeshStandardMaterial({ color: 0x0c0c0d, metalness: 0.0, roughness: 0.7 }),
-      pier: new THREE.MeshStandardMaterial({ color: 0x5b6067, metalness: 0.55, roughness: 0.5, roughnessMap: speckle }),
+      pier: new THREE.MeshStandardMaterial({ color: 0x5b6067, metalness: 0.55, roughness: 0.62, roughnessMap: speckle }),
     };
   }
 
@@ -231,11 +240,26 @@ export class SculptureScene {
   #room(high) {
     const floorY = 0;
     // A polished dark floor: a mirror underneath, a mostly opaque dark sheet on top of it.
+    // The mirror image is rendered small and stretched over the frame, which turns a one-pixel
+    // glint into a star on the floor. Two measures: the bolt heads (the usual culprits) are
+    // left out of the mirror - they live on SHARP_LAYER, which its camera does not see - and
+    // what the mirror returns is capped, white light harder than the colours of the LEDs.
+    const mirrorShader = {
+      ...Reflector.ReflectorShader,
+      fragmentShader: Reflector.ReflectorShader.fragmentShader.replace(
+        'vec4 base = texture2DProj( tDiffuse, vUv );',
+        `vec4 base = texture2DProj( tDiffuse, vUv );
+\t\t\tfloat peak = max( base.r, max( base.g, max( base.b, 1e-4 ) ) );
+\t\t\tfloat limit = mix( 1.5, 3.0, ( peak - min( base.r, min( base.g, base.b ) ) ) / peak );
+\t\t\tbase.rgb *= min( 1.0, limit / peak );`),
+    };
+    if (mirrorShader.fragmentShader === Reflector.ReflectorShader.fragmentShader) console.warn('scene: mirror highlight cap not applied');
     const mirror = new Reflector(new THREE.PlaneGeometry(40, 40), {
-      textureWidth: high ? 1024 : 512, textureHeight: high ? 576 : 288, color: 0x8c8c8c, clipBias: 0.002,
+      textureWidth: high ? 1024 : 512, textureHeight: high ? 576 : 288, color: 0x8c8c8c, clipBias: 0.002, shader: mirrorShader,
     });
     mirror.rotation.x = -Math.PI / 2;
     mirror.position.y = floorY - 0.001;
+    mirror.getReflectionCamera(this.camera).layers.disable(SHARP_LAYER);  // it starts as a copy of ours
     if (!this.off.has('mirror')) this.scene.add(mirror);
 
     const concrete = noiseTexture(512, 2, 5, 0.55);
@@ -289,7 +313,7 @@ export class SculptureScene {
   }
 
   #lights(high) {
-    const key = new THREE.SpotLight(0xfff2e2, 48, 14, 0.42, 0.85, 1.6);
+    const key = new THREE.SpotLight(0xfff2e2, 62, 14, 0.42, 0.85, 1.6);
     key.position.set(-2.4, 3.6, 3.2);
     key.target.position.set(0.1, 0.35, 0);
     key.castShadow = true;
@@ -530,6 +554,8 @@ export class SculptureScene {
     washer.rotateX(Math.PI / 2);
     const bolts = new THREE.InstancedMesh(head, this.mat.bolt, attached.length * 4);
     const washers = new THREE.InstancedMesh(washer, this.mat.bolt, attached.length * 4);
+    bolts.layers.set(SHARP_LAYER);
+    washers.layers.set(SHARP_LAYER);
     const matrix = new THREE.Matrix4();
     let n = 0;
     const face = MEMBER_T / 2 + 0.0012 + PLATE_T;
@@ -789,6 +815,9 @@ export class SculptureScene {
     return new THREE.Vector3(a.x + (b.x - a.x) * fraction + this.offset.x, a.y + (b.y - a.y) * fraction + this.offset.y, 0);
   }
 
+  /** A point given in the truss's own coordinates, in world space. */
+  worldPoint(x, y) { return new THREE.Vector3(x + this.offset.x, y + this.offset.y, 0); }
+
   jointPoint(twin, index) {
     const p = twin.joints[index];
     return new THREE.Vector3(p.x + this.offset.x, p.y + this.offset.y, 0);
@@ -814,6 +843,16 @@ export class SculptureScene {
     // Camera shake: a few incommensurate sines, so it never repeats visibly.
     const sx = shake * 0.012 * (Math.sin(t * 61) + 0.6 * Math.sin(t * 97 + 1.3));
     const sy = shake * 0.010 * (Math.sin(t * 73 + 0.4) + 0.6 * Math.sin(t * 113));
+    if (this.freeCamera) {
+      // Somebody else (orbit controls) owns the camera: shake it and put it back.
+      this.camera.position.x += sx;
+      this.camera.position.y += sy;
+      this.finish.uniforms.time.value = Math.floor(t * 24) / 24;
+      this.composer.render();
+      this.camera.position.x -= sx;
+      this.camera.position.y -= sy;
+      return;
+    }
     this.camera.position.set(this.cameraBase.position.x + sx, this.cameraBase.position.y + sy, this.cameraBase.position.z);
     this.camera.lookAt(this.cameraBase.target.x + sx * 0.6, this.cameraBase.target.y + sy * 0.6, this.cameraBase.target.z);
     this.finish.uniforms.time.value = Math.floor(t * 24) / 24;

@@ -73,6 +73,9 @@ export class Twin {
     this.healDuration = 1.5;
     this.shake = 0;             // camera shake energy, 0..1, decays
     this.accumulator = 0;
+    this.impacts = [];          // things that just made a noise: weights landing, bars hitting the floor
+    this.minX = Math.min(...fw.joints.map((j) => j.x));
+    this.spanX = Math.max(...fw.joints.map((j) => j.x)) - this.minX || 1;
     this.exaggeration = this.#pickExaggeration();
   }
 
@@ -96,6 +99,8 @@ export class Twin {
       }
     }
     if (!isFinite(limit) || limit > 1e6) limit = 20;
+    /** The mid-span load that takes the first member to its limit. */
+    this.fullScaleLoad = limit;
     return worst > 0 ? this.fullScaleDeflection / (worst * limit) : 0;
   }
 
@@ -129,6 +134,15 @@ export class Twin {
     }
   }
 
+  /** What made a noise since the last call: [{ type: 'clank' | 'thud', strength 0..1, place 0..1 }]. */
+  takeImpacts() {
+    const out = this.impacts;
+    this.impacts = [];
+    return out;
+  }
+
+  #place(x) { return Math.min(1, Math.max(0, (x - this.minX) / this.spanX)); }
+
   /** A hand pushing (positive) or pulling on a load point, in force units. */
   setManualLoad(loadIndex, force) { this.manual[loadIndex] = force; }
 
@@ -139,7 +153,7 @@ export class Twin {
       if (w.load !== loadIndex || w.state !== 'hung') continue;
       const age = this.time - w.hungAt;
       // The weight drops the last centimetre onto the hook: a short, decaying bounce.
-      total += w.pounds * (1 + 0.32 * Math.exp(-age / 0.16) * Math.cos(2 * Math.PI * 3.6 * age));
+      total += w.pounds * (1 + 0.18 * Math.exp(-age / 0.16) * Math.cos(2 * Math.PI * 3.6 * age));
     }
     return total;
   }
@@ -296,6 +310,14 @@ export class Twin {
         }
         const floor = this.floorY + p.radius;
         if (p.y < floor) {
+          // The first hard contact of each fall is worth a sound.
+          const speed = (p.py - p.y) / h;
+          if (i === 0 && speed > 0.9 && this.time - (p.lastThud ?? -1) > 0.35 && this.impacts.length < 6) {
+            p.lastThud = this.time;
+            const mass = p.invMass > 0 ? 1 / p.invMass : 1;
+            this.impacts.push({ type: 'thud', strength: Math.min(1, speed / 3.2 * Math.min(1.6, 0.5 + mass / 3)), place: this.#place(p.x) });
+            this.shake = Math.min(1, this.shake + 0.12 * Math.min(2, mass));
+          }
           p.y = floor;
           p.x -= (p.x - p.px) * 0.35;  // friction
           if (p.py < floor) p.py = floor + (floor - p.py) * 0.12;  // a dull bounce
@@ -322,6 +344,7 @@ export class Twin {
         if (u >= 1) {
           w.state = 'hung';
           w.hungAt = this.time;
+          this.impacts.push({ type: 'clank', strength: Math.min(1, 0.35 + w.pounds / 24), place: this.#place(p.x) });
           w.rope = { p, q: joint, rest: ROPE };
           p.px = p.x - 0.0012;  // let go with a slight swing
           p.py = p.y + 0.0006;

@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Interactive Sculpture Truss - simulator</title>
+<meta name="description" content="The Interactive Sculpture Truss firmware running in your browser: push on a truss, watch the forces light up, overload it and see it fail.">
 <link rel="stylesheet" href="style.css">
 <script type="importmap">
 {
@@ -17,6 +18,21 @@
 <body>
 <canvas id="view"></canvas>
 <div id="hud"></div>
+<div id="controls">
+  <button id="demo" type="button" title="Play the scripted demonstration">&#9654; Play demo</button>
+  <select id="preset" title="Which sculpture"></select>
+  <select id="palette" title="Colours">
+    <option value="0">Ember &amp; ice</option>
+    <option value="1">Classic red / green</option>
+    <option value="2">Amber &amp; azure</option>
+    <option value="3">Neon</option>
+  </select>
+  <label><input id="snap" type="checkbox" checked> members can fail</label>
+  <label><input id="sound" type="checkbox" checked> sound</label>
+  <button id="reset" type="button">Reset</button>
+  <span class="hint">drag a joint to push or pull &nbsp;·&nbsp; click a hanger to add 4 lb, shift-click to take one off &nbsp;·&nbsp; drag elsewhere to look around</span>
+</div>
+<noscript>This simulator needs JavaScript and WebGL.</noscript>
 <script type="module" src="js/main.js"></script>
 </body>
 </html>
