@@ -1,0 +1,356 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Libraries every compile job installs. The Pico on the Arduino mbed core overrides this
+  # (see LIBRARIES_MBED_RP2040).
+  LIBRARIES: |
+    - source-path: ./
+    - name: Adafruit NeoPixel
+    - name: LiquidCrystal
+  # Adafruit NeoPixel 1.15.1 and later call pico-sdk 2.x functions
+  # (pio_claim_free_sm_and_add_program_for_gpio_range) that the Arduino mbed core's older
+  # pico-sdk does not have, so on that core the last release that compiles is 1.15.0.
+  LIBRARIES_MBED_RP2040: |
+    - source-path: ./
+    - name: Adafruit NeoPixel
+      version: 1.15.0
+    - name: LiquidCrystal
+  # Which examples are built for which class of board.
+  SKETCHES_SMALL: |
+    - examples/Minimal
+    - examples/ClassicTriangle
+    - examples/TwoCellTriangle
+    - examples/SimulatedDemo
+    - examples/Calibration
+    - examples/SelfTest
+  SKETCHES_LEAN: |  # Nano (30 KB for sketches) and Leonardo (28 KB): no model mode
+    - examples/Minimal
+    - examples/ClassicTriangle
+    - examples/SimulatedDemo
+    - examples/Calibration
+    - examples/SelfTest
+  SKETCHES_BIG: |
+    - examples/Minimal
+    - examples/ClassicTriangle
+    - examples/TwoCellTriangle
+    - examples/SimulatedDemo
+    - examples/PrattBridge
+    - examples/Calibration
+    - examples/SelfTest
+  SKETCHES_ALL: |
+    - examples
+
+jobs:
+  # ---------------------------------------------------------------------------------------
+  # The library is plain C++ outside src/itruss/arduino, so its logic is tested on the host:
+  # solver against hand calculations, the failure state machine, the light and sound
+  # engines, and the HX711 driver against a model of the chip and its timing rules.
+  # Built with -Werror and with AddressSanitizer + UndefinedBehaviorSanitizer.
+  # ---------------------------------------------------------------------------------------
+  unit-tests:
+    name: Unit tests (${{ matrix.compiler }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [g++, clang++]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S tests -B build/tests -DCMAKE_CXX_COMPILER=${{ matrix.compiler }}
+      - name: Build
+        run: cmake --build build/tests --parallel
+      - name: Test
+        run: ctest --test-dir build/tests --output-on-failure
+
+  # ---------------------------------------------------------------------------------------
+  # What the host cannot show: 16-bit int and software floating point. The same work-out is
+  # built for an ATmega2560, run in the simavr simulator and compared with the desktop run.
+  # ---------------------------------------------------------------------------------------
+  avr-parity:
+    name: AVR vs desktop parity, AVR timers (simavr)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: arduino/setup-arduino-cli@v2
+      - name: Install simavr, the AVR core and the NeoPixel library
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends simavr
+          arduino-cli core update-index
+          arduino-cli core install arduino:avr
+          arduino-cli lib install "Adafruit NeoPixel"
+      - name: Compare
+        run: python3 extras/avr-parity/run.py
+      - name: Buzzer timer and millis() on a simulated Uno and Mega
+        run: python3 extras/avr-timers/run.py
+
+  # ---------------------------------------------------------------------------------------
+  # The browser simulator runs the library as WebAssembly. Check the module that is committed
+  # (it is what people get), then rebuild it from src/ and check that one as well.
+  # ---------------------------------------------------------------------------------------
+  simulator:
+    name: Simulator module (WebAssembly)
+    runs-on: ubuntu-24.04  # pinned: the package names below are those of this release
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Smoke-test the committed module
+        run: node simulator/wasm/smoke.mjs
+      - name: Install the WebAssembly toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld wasi-libc libclang-rt-18-dev-wasm32
+      - name: Rebuild from src/
+        run: simulator/wasm/build.sh
+      - name: Smoke-test the rebuilt module
+        run: node simulator/wasm/smoke.mjs
+      - name: Check the scripts
+        run: |
+          for file in simulator/js/*.js tools/render/*.mjs; do node --check "$file"; done
+          python3 -m py_compile tools/audio/sfx.py tools/audio/mix.py
+          bash -n tools/render/film.sh simulator/wasm/build.sh
+
+  lint:
+    name: Arduino library lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: arduino/arduino-lint-action@v2
+        with:
+          project-type: library
+          compliance: specification
+          library-manager: false
+
+  # ---------------------------------------------------------------------------------------
+  # Every example is compiled for every board family it claims to support.
+  # ---------------------------------------------------------------------------------------
+  compile:
+    name: ${{ matrix.board.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        board:
+          # --- 8-bit AVR, 32 KB flash: the lean set -----------------------------------------
+          - name: Arduino Uno (ATmega328P)
+            fqbn: arduino:avr:uno
+            platforms: |
+              - name: arduino:avr
+            sketches: small
+          - name: Arduino Nano (ATmega328P)
+            fqbn: arduino:avr:nano
+            platforms: |
+              - name: arduino:avr
+            sketches: lean  # its bootloader leaves 30 KB: TwoCellTriangle needs 31 KB
+          - name: Arduino Leonardo (ATmega32U4)
+            fqbn: arduino:avr:leonardo
+            platforms: |
+              - name: arduino:avr
+            sketches: lean
+          # --- everything, including the sketch for the hardware as wired in 2021 ----------
+          - name: Arduino Mega 2560
+            fqbn: arduino:avr:mega
+            platforms: |
+              - name: arduino:avr
+            sketches: all
+          # --- boards with room for the 23-member bridge ------------------------------------
+          - name: Arduino Nano Every (ATmega4809)
+            fqbn: arduino:megaavr:nona4809
+            platforms: |
+              - name: arduino:megaavr
+            sketches: big
+          - name: Arduino Uno R4 Minima (RA4M1)
+            fqbn: arduino:renesas_uno:minima
+            platforms: |
+              - name: arduino:renesas_uno
+            sketches: big
+          - name: Arduino Uno R4 WiFi (RA4M1)
+            fqbn: arduino:renesas_uno:unor4wifi
+            platforms: |
+              - name: arduino:renesas_uno
+            sketches: big
+          - name: Arduino Nano 33 IoT (SAMD21)
+            fqbn: arduino:samd:nano_33_iot
+            platforms: |
+              - name: arduino:samd
+            sketches: big
+          - name: Arduino MKR Zero (SAMD21)
+            fqbn: arduino:samd:mkrzero
+            platforms: |
+              - name: arduino:samd
+            sketches: big
+          - name: Arduino Nano 33 BLE (nRF52840, mbed)
+            fqbn: arduino:mbed_nano:nano33ble
+            platforms: |
+              - name: arduino:mbed_nano
+            sketches: big
+          - name: ESP32 DevKit
+            fqbn: esp32:esp32:esp32
+            platforms: |
+              - name: esp32:esp32
+                source-url: https://espressif.github.io/arduino-esp32/package_esp32_index.json
+            sketches: big
+          - name: ESP32-S3 DevKit
+            fqbn: esp32:esp32:esp32s3
+            platforms: |
+              - name: esp32:esp32
+                source-url: https://espressif.github.io/arduino-esp32/package_esp32_index.json
+            sketches: big
+          - name: ESP32-C3 DevKit (RISC-V)
+            fqbn: esp32:esp32:esp32c3
+            platforms: |
+              - name: esp32:esp32
+                source-url: https://espressif.github.io/arduino-esp32/package_esp32_index.json
+            sketches: big
+          - name: ESP8266 NodeMCU
+            fqbn: esp8266:esp8266:nodemcuv2
+            platforms: |
+              - name: esp8266:esp8266
+                source-url: https://arduino.esp8266.com/stable/package_esp8266com_index.json
+            sketches: small  # three free pins for load cells: no PrattBridge
+          - name: Raspberry Pi Pico (RP2040, Earle Philhower core)
+            fqbn: rp2040:rp2040:rpipico
+            platforms: |
+              - name: rp2040:rp2040
+                source-url: https://github.com/earlephilhower/arduino-pico/releases/download/global/package_rp2040_index.json
+            sketches: big
+          - name: Raspberry Pi Pico (RP2040, Arduino mbed core)
+            fqbn: arduino:mbed_rp2040:pico
+            platforms: |
+              - name: arduino:mbed_rp2040
+            sketches: big
+            libraries: mbed_rp2040
+          - name: Teensy 4.0 (i.MX RT1062)
+            fqbn: teensy:avr:teensy40
+            platforms: |
+              - name: teensy:avr
+                source-url: https://www.pjrc.com/teensy/package_teensy_index.json
+            sketches: big
+          - name: STM32 Nucleo-64 F411RE
+            fqbn: STMicroelectronics:stm32:Nucleo_64:pnum=NUCLEO_F411RE
+            platforms: |
+              - name: STMicroelectronics:stm32
+                source-url: https://github.com/stm32duino/BoardManagerFiles/raw/main/package_stmicroelectronics_index.json
+            sketches: big
+    steps:
+      - uses: actions/checkout@v4
+      - uses: arduino/compile-sketches@v1
+        with:
+          fqbn: ${{ matrix.board.fqbn }}
+          platforms: ${{ matrix.board.platforms }}
+          libraries: ${{ matrix.board.libraries == 'mbed_rp2040' && env.LIBRARIES_MBED_RP2040 || env.LIBRARIES }}
+          sketch-paths: >-
+            ${{ matrix.board.sketches == 'small' && env.SKETCHES_SMALL
+             || matrix.board.sketches == 'lean' && env.SKETCHES_LEAN
+             || matrix.board.sketches == 'all' && env.SKETCHES_ALL
+             || env.SKETCHES_BIG }}
+          enable-deltas-report: false
+          enable-warnings-report: false
+
+  # The optional build-time switches of the examples must keep compiling too.
+  compile-options:
+    name: Options (${{ matrix.option.name }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        option:
+          - name: PrattBridge with DFPlayer
+            fqbn: arduino:avr:mega
+            platforms: |
+              - name: arduino:avr
+            sketch: examples/PrattBridge
+            define: -DUSE_DFPLAYER=1
+          - name: PrattBridge with DFPlayer on ESP32  # Serial1 on the profile's pins
+            fqbn: esp32:esp32:esp32
+            platforms: |
+              - name: esp32:esp32
+                source-url: https://espressif.github.io/arduino-esp32/package_esp32_index.json
+            sketch: examples/PrattBridge
+            define: -DUSE_DFPLAYER=1
+          - name: PrattBridge with DFPlayer on ESP32-S3
+            fqbn: esp32:esp32:esp32s3
+            platforms: |
+              - name: esp32:esp32
+                source-url: https://espressif.github.io/arduino-esp32/package_esp32_index.json
+            sketch: examples/PrattBridge
+            define: -DUSE_DFPLAYER=1
+          - name: ClassicTriangle with the buzzer on tone()
+            fqbn: arduino:avr:uno
+            platforms: |
+              - name: arduino:avr
+            sketch: examples/ClassicTriangle
+            define: -DITRUSS_BUZZER_USE_TONE
+          - name: ClassicTriangle without stored settings
+            fqbn: arduino:avr:uno
+            platforms: |
+              - name: arduino:avr
+            sketch: examples/ClassicTriangle
+            define: -DUSE_SETTINGS=0
+          - name: ClassicTriangle without console
+            fqbn: arduino:avr:mega
+            platforms: |
+              - name: arduino:avr
+            sketch: examples/ClassicTriangle
+            define: -DUSE_CONSOLE=0
+          - name: TwoCellTriangle without console
+            fqbn: arduino:avr:mega
+            platforms: |
+              - name: arduino:avr
+            sketch: examples/TwoCellTriangle
+            define: -DUSE_CONSOLE=0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: arduino/compile-sketches@v1
+        with:
+          fqbn: ${{ matrix.option.fqbn }}
+          platforms: ${{ matrix.option.platforms }}
+          libraries: |
+            - source-path: ./
+            - name: Adafruit NeoPixel
+            - name: LiquidCrystal
+          sketch-paths: |
+            - ${{ matrix.option.sketch }}
+          cli-compile-flags: |
+            - --build-property
+            - compiler.cpp.extra_flags=${{ matrix.option.define }}
+          enable-deltas-report: false
+          enable-warnings-report: false
+
+  # PlatformIO users get the library through library.json; make sure that route builds.
+  # No lib_deps here: NeoPixel and LiquidCrystal come from library.json's dependencies.
+  platformio:
+    name: PlatformIO (${{ matrix.board }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        board: [uno, megaatmega2560, esp32dev, pico]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install PlatformIO
+        run: pip install --upgrade platformio
+      - name: Build SimulatedDemo
+        run: >
+          pio ci examples/SimulatedDemo/SimulatedDemo.ino
+          --lib=.
+          --board=${{ matrix.board }}

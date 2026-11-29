@@ -1,0 +1,13 @@
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.gif binary
+*.webp binary
+*.mp4 binary
+*.mp3 binary
+*.wav binary
+*.wasm binary
+
+# Keep "Download ZIP" (what most people feed to the Arduino IDE) small: the demo video and
+# images stay in the repository but are left out of archives.
+docs/media/** export-ignore
