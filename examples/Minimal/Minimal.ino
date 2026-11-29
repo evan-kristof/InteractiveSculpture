@@ -22,12 +22,13 @@ using namespace itruss;
 const uint8_t kMembers = 3;
 const uint8_t kPixelsPerMember = 12;
 const uint8_t kHxData[] = ITRUSS_PIN_HX_DATA;
+ITRUSS_REQUIRE_HX_PINS(kHxData, kMembers);
 
 ArduinoHal hal;
 LoadCellArray<kMembers> cells(hal, ITRUSS_PIN_HX_CLOCK, kHxData);
 Adafruit_NeoPixel strip(kMembers * kPixelsPerMember, ITRUSS_PIN_PIXELS, NEO_GRB + NEO_KHZ800);
 NeoPixelSink<Adafruit_NeoPixel> pixels(strip);
-BuzzerAudio buzzer(ITRUSS_PIN_BUZZER);
+Buzzer<ITRUSS_PIN_BUZZER> buzzer;
 DirectSculpture<kMembers> sculpture;
 
 void setup() {

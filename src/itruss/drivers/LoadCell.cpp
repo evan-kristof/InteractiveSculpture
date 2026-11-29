@@ -15,11 +15,13 @@ namespace {
 const int32_t kRailHigh = 8388607L;    // 0x7FFFFF: input above the ADC range
 const int32_t kRailLow = -8388608L;    // 0x800000: input below the ADC range
 const uint8_t kRailedLimit = 4;        // consecutive railed samples before declaring a fault
-const uint8_t kFrozenLimit = 12;       // identical samples in a row: a live cell always has noise
+const uint8_t kFrozenLimit = 12;       // repeats of the same sample (13 identical in a row): a
+                                       // live cell always has noise
 const float kMinCalibrationCounts = 400.0f;
 const float kOverloadOn = 0.90f;       // fraction of the rating that raises the overload flag
 const float kOverloadOff = 0.80f;
-const float kTrackRate = 0.03f;        // fraction of the zero error removed per sample
+const float kTrackTauMs = 60000.0f;    // zero tracking closes a gap in about a minute ...
+const float kTrackSpan = 4.0f;         // ... and stays within this many windows of the tare
 
 int32_t median3(int32_t a, int32_t b, int32_t c) {
   if (a > b) {
@@ -47,6 +49,7 @@ void LoadCell::setCalibration(float countsPerUnit, int32_t zero) {
   // A zero scale would turn every reading into infinity; keep the previous one instead.
   if (countsPerUnit > 1.0e-6f || countsPerUnit < -1.0e-6f) countsPerUnit_ = countsPerUnit;
   zero_ = zero;
+  trackBase_ = zero;
 }
 
 void LoadCell::setSmoothing(float alpha) { alpha_ = clampf(alpha, 0.02f, 1.0f); }
@@ -59,9 +62,25 @@ void LoadCell::setZeroTracking(float window, uint16_t holdMs) {
 
 void LoadCell::tare(uint8_t samples) {
   tareTotal_ = samples > 0 ? samples : (uint8_t)1;
-  tareLeft_ = tareTotal_;
   tareSum_ = 0.0f;
   tareDone_ = false;
+  if (fault_ != kFaultNone) {
+    // Nothing to measure now, and by the time the cell is back somebody may be leaning on
+    // it. A cell that was zeroed before keeps its zero; one that never was gets its first
+    // tare when it turns up, as at power-up.
+    tareLeft_ = 0;
+    tareOwed_ = !tared_;
+    return;
+  }
+  tareLeft_ = tareTotal_;
+  tareOwed_ = false;
+}
+
+void LoadCell::abandonTare() {
+  if (tareLeft_ == 0) return;
+  tareLeft_ = 0;
+  tareSum_ = 0.0f;
+  tareOwed_ = !tared_;
 }
 
 bool LoadCell::takeTareDone() {
@@ -85,6 +104,7 @@ void LoadCell::markMissing() {
   force_ = 0.0f;
   overloaded_ = false;
   quiet_ = false;
+  abandonTare();
 }
 
 void LoadCell::addSample(int32_t raw, uint32_t nowMs) {
@@ -95,6 +115,8 @@ void LoadCell::addSample(int32_t raw, uint32_t nowMs) {
       fault_ = kFaultRailed;
       force_ = 0.0f;
       samples_ = 0;
+      quiet_ = false;
+      abandonTare();
     }
     return;
   }
@@ -107,6 +129,8 @@ void LoadCell::addSample(int32_t raw, uint32_t nowMs) {
     if (frozen_ >= kFrozenLimit) {
       fault_ = kFaultFrozen;
       force_ = 0.0f;
+      quiet_ = false;
+      abandonTare();
       return;
     }
   } else {
@@ -115,6 +139,8 @@ void LoadCell::addSample(int32_t raw, uint32_t nowMs) {
   if (fault_ != kFaultNone) {
     fault_ = kFaultNone;
     samples_ = 0;
+    // A cell that was absent at start-up gets its first tare now, from the first sample.
+    if (tareOwed_) tare(tareTotal_);
   }
 
   history_[2] = history_[1];
@@ -135,8 +161,10 @@ void LoadCell::addSample(int32_t raw, uint32_t nowMs) {
     if (--tareLeft_ == 0) {
       const float mean = tareSum_ / (float)tareTotal_;
       zero_ = (int32_t)(mean + (mean >= 0.0f ? 0.5f : -0.5f));
+      trackBase_ = zero_;
       filtered_ = mean;
       tareDone_ = true;
+      tared_ = true;
     }
   }
 
@@ -159,19 +187,28 @@ void LoadCell::addSample(int32_t raw, uint32_t nowMs) {
     }
   }
 
-  // Zero tracking: only ever acts on a cell that has been sitting still near zero.
+  // Zero tracking: only ever acts on a cell that has been sitting near zero for a while, and
+  // then slowly, by the clock and not by the sample, and within bounds. See the header.
   if (trackWindow_ > 0.0f && tareLeft_ == 0) {
     if (absf(force_) < trackWindow_) {
       if (!quiet_) {
         quiet_ = true;
         quietSince_ = nowMs;
+        trackedAt_ = nowMs;
       } else if ((uint32_t)(nowMs - quietSince_) >= trackHoldMs_) {
-        const float error = filtered_ - (float)zero_;
-        const float step = error * kTrackRate;
-        // Move by at least one count so slow drift is not lost to rounding.
-        int32_t delta = (int32_t)step;
-        if (delta == 0 && absf(error) >= 1.0f) delta = error > 0.0f ? 1 : -1;
-        zero_ += delta;
+        float waited = (float)(uint32_t)(nowMs - trackedAt_);
+        if (waited > kTrackTauMs) waited = kTrackTauMs;  // never step past the reading
+        // Whole counts only. A step too small to make one waits (trackedAt_ stays put)
+        // until enough time has passed, so slow drift is not lost to rounding.
+        const int32_t delta = (int32_t)((filtered_ - (float)zero_) * waited / kTrackTauMs);
+        if (delta != 0) {
+          const int32_t span = (int32_t)(kTrackSpan * trackWindow_ * absf(countsPerUnit_));
+          int32_t zero = zero_ + delta;
+          if (zero > trackBase_ + span) zero = trackBase_ + span;
+          if (zero < trackBase_ - span) zero = trackBase_ - span;
+          zero_ = zero;
+          trackedAt_ = nowMs;
+        }
       }
     } else {
       quiet_ = false;

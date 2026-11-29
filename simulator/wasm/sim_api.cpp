@@ -9,7 +9,7 @@
  *     add noise, sample at the HX711's rate and feed the samples to the LoadCell channels
  *   - an LED "strip": a plain RGB buffer the page reads back
  *   - a "speaker": a log of the sounds the firmware asked for
- *   - an "LCD": a 2 x 16 character buffer
+ *   - an "LCD": two rows of 16 characters
  *
  * Everything else (estimator, solver, failure state machine, light and sound engines) is
  * the library, untouched. Build with simulator/wasm/build.sh.
@@ -358,6 +358,8 @@ void EXPORT(sim_set_load)(int k, float value) {
 }
 void EXPORT(sim_set_capacity)(int m, float tension, float compression) {
   sculpture.truss().setCapacity((uint8_t)m, tension, compression);
+  // The "hands off" threshold follows the weakest member.
+  sculpture.structure().capacitiesChanged();
 }
 void EXPORT(sim_set_sensor_noise)(float counts) { cells.noise = counts; }
 void EXPORT(sim_set_sample_rate)(int perSecond) {

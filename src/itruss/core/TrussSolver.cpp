@@ -10,8 +10,24 @@ namespace itruss {
 
 namespace {
 
-/// A pivot smaller than this fraction of the largest stiffness term means "no stiffness".
-const float kPivotTolerance = 1.0e-5f;
+/// When is the stiffness matrix singular? With pivoting, the round-off left on the pivot of
+/// a true mechanism is about 0.2 x n x 6e-8 of the largest stiffness term (n = number of
+/// free degrees of freedom), while the smallest pivot of a sound truss stays well above
+/// that: 5e-4 for a 12-panel bridge, 5e-5 for a 30-panel one. The floor sits between the
+/// two and follows the round-off up with n. The solver tests check it on every preset from
+/// 2 to 30 panels, braced and not, with equal and with mixed member sections: the intact
+/// truss, each member taken out alone, and pairs of members taken out together (every
+/// member up to 12 panels, a sample above).
+#if ITRUSS_SOLVER_PIVOTING
+const float kPivotFloor = 1.0e-6f;
+const float kPivotFloorPerDof = 3.0e-8f;
+#else
+/// Without pivoting (ITRUSS_SOLVER_PIVOTING 0) the round-off is larger and grows faster, but
+/// on the small trusses such a board can hold the two kinds stay far apart: every floor from
+/// 1e-5 to 3e-3 gives the right verdict on every case of the solver tests up to four panels
+/// (and from 1e-5 to at least 2e-4 up to eight). This one sits in the middle.
+const float kPlainPivotFloor = 1.0e-4f;
+#endif
 
 }  // namespace
 
@@ -61,6 +77,16 @@ SolveStatus TrussSolver::solve(const TrussModel& model, const uint8_t* brokenBit
   const uint16_t packed = linalg::packedSize(freeCount);
   if (packed > storage_.factorCapacity) return (SolveStatus)(status_ = kSolveNoWorkspace);
 
+  // Counting comes first, because it is exact: a planar truss needs at least 2 x joints
+  // bars and support restraints. With fewer it is a mechanism whatever the arithmetic
+  // says. This settles every single snap in a statically determinate truss.
+  uint16_t holding = model.restraintCount();
+  for (uint8_t m = 0; m < members; ++m) {
+    float c, s, length;
+    if (!bitsetTest(brokenBits, m) && model.memberAxis(m, c, s, length)) ++holding;
+  }
+  if (holding < (uint16_t)(2u * joints)) return (SolveStatus)(status_ = kSolveUnstable);
+
   // Assemble the free-free block of the global stiffness matrix. For a member with unit
   // vector (c, s) the elongation is g . u with g = (-c, -s, +c, +s) over its four DOFs,
   // so its contribution is (EA / L) * g g^T.
@@ -85,7 +111,17 @@ SolveStatus TrussSolver::solve(const TrussModel& model, const uint8_t* brokenBit
     }
   }
 
-  if (!linalg::choleskyFactor(k, freeCount, kPivotTolerance)) {
+  // Enough bars is not the same as bars in the right places (a braced panel next to an
+  // unbraced one), so the matrix has the last word. A pivoted factorisation reorders the
+  // free degrees of freedom; it renumbers dofMap to match, so nothing below needs to know.
+#if ITRUSS_SOLVER_PIVOTING
+  float tolerance = (float)freeCount * kPivotFloorPerDof;
+  if (tolerance < kPivotFloor) tolerance = kPivotFloor;
+#else
+  const float tolerance = kPlainPivotFloor;
+#endif
+  if (!linalg::choleskyFactor(k, freeCount, tolerance, storage_.vector, ITRUSS_SOLVER_PIVOTING != 0,
+                              storage_.dofMap, dofs)) {
     return (SolveStatus)(status_ = kSolveUnstable);
   }
 

@@ -7,7 +7,8 @@
  * arpeggio for heal, a whip-crack down-sweep for a snap, a tick for a creak.
  * Sequencing is non-blocking and a louder event interrupts a quieter one.
  *
- * Works on every board that has tone(); see BuzzerAudio for the Arduino glue.
+ * Works on every board that has tone(); see Buzzer<pin> and BuzzerAudio in
+ * itruss/arduino/ArduinoHal.h for the Arduino glue.
  *
  * SPDX-License-Identifier: MIT
  */

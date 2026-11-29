@@ -15,7 +15,18 @@
 
 #include <Arduino.h>
 
+#include "../boards/BoardProfile.h"
 #include "../core/LightEngine.h"
+
+// On a Mega, NeoPixelSink puts back the time that millis() loses while a long strip is being
+// written (see show()). This reads a variable of the AVR core's wiring.c.
+#if !defined(ITRUSS_FIX_MILLIS) && defined(ARDUINO_ARCH_AVR) && \
+    (defined(__AVR_ATmega2560__) || defined(__AVR_ATmega1280__))
+#define ITRUSS_FIX_MILLIS 1
+#endif
+#if ITRUSS_FIX_MILLIS
+extern "C" volatile unsigned long timer0_millis;
+#endif
 
 namespace itruss {
 
@@ -38,7 +49,7 @@ class NeoPixelSink : public PixelSink {
  public:
   /** @param bytesPerPixel 3 for RGB strips, 4 for RGBW */
   explicit NeoPixelSink(Strip& strip, uint8_t bytesPerPixel = 3)
-      : strip_(strip), bytesPerPixel_(bytesPerPixel) {}
+      : strip_(strip), lostUs_(0), bytesPerPixel_(bytesPerPixel) {}
 
   uint16_t pixelCount() const { return (uint16_t)strip_.numPixels(); }
   void setPixel(uint16_t index, uint8_t r, uint8_t g, uint8_t b) {
@@ -53,10 +64,33 @@ class NeoPixelSink : public PixelSink {
       bytes[i] = (uint8_t)(((uint16_t)bytes[i] * (uint16_t)scale) >> 8);
     }
   }
-  void show() { strip_.show(); }
+  /**
+   * Send the frame. On AVR boards the strip library holds interrupts off while it sends, 10
+   * microseconds per byte at 800 kHz: 7 ms for the 230 LEDs of the bridge. Timer 0 runs on,
+   * but its overflow interrupt, which counts millis(), can only be held back once; beyond a
+   * millisecond the rest is lost: on the bridge millis() counted 708 ms in a second (simavr).
+   * On a Mega (ITRUSS_FIX_MILLIS) the lost time is put back, as FastLED does; measured, 1002
+   * ms in 1002. On an Uno-class board the strips are short and nothing is done: the loss is
+   * about 0.3 % for the 36 LEDs of the examples, 0.9 % for 40.
+   */
+  void show() {
+    strip_.show();
+#if ITRUSS_FIX_MILLIS
+    const uint32_t heldUs = (uint32_t)strip_.numPixels() * bytesPerPixel_ * 10u;
+    if (heldUs <= 1024u) return;  // one overflow waits for the interrupt: nothing is lost
+    lostUs_ += heldUs - 1024u;
+    if (lostUs_ < 1000u) return;
+    const uint32_t ms = lostUs_ / 1000u;
+    lostUs_ -= ms * 1000u;
+    noInterrupts();
+    timer0_millis += ms;
+    interrupts();
+#endif
+  }
 
  private:
   Strip& strip_;
+  uint32_t lostUs_;
   uint8_t bytesPerPixel_;
 };
 
@@ -67,45 +101,60 @@ struct LedPins {
   uint8_t blue;
 };
 
+/** Working memory of one member of a DiscreteLedSink. */
+struct LedState {
+  uint8_t level[3];  ///< requested brightness of red, green, blue
+  uint8_t lit;       ///< software-dimmed pins: bit c set while channel c is on
+  int32_t owed[3];   ///< light owed to (positive) or by (negative) each channel, level x 16 us
+};
+
 /**
  * Plain LEDs: every "pixel" is up to three LEDs on their own pins, as on the 2020/2021
  * builds (red = tension, green = compression; pick kPaletteClassic).
  *
  * Pins with hardware PWM are dimmed with analogWrite(). Pins without it (30-38 on a Mega,
  * for example, which the 2021 build used) are dimmed in software by service(), which must
- * then be called on every pass of loop(). Software dimming is flicker-free at medium and
- * high brightness and shimmers at very low brightness; prefer PWM pins.
+ * then be called on every pass of loop(). Software dimming keeps the average right whatever
+ * the timing of loop(): it keeps account, in microseconds, of how long each pin has been on
+ * against how long it should have been. What it cannot do is switch a pin in the middle of a
+ * pass: a pin that is on stays on until loop() comes round again. Passes are short in this
+ * library (well under a millisecond), so medium and high brightness are smooth; at very low
+ * brightness, where a pin is on for only one pass in many, a long pass (an LCD update, a
+ * long LED strip, a serial command) can show as a shimmer. Prefer PWM pins.
  */
 class DiscreteLedSink : public PixelSink {
  public:
   /**
    * @param pins      one LedPins per member
-   * @param levels    working memory, 6 bytes per member
+   * @param state     working memory, one LedState per member
    * @param count     number of members
    * @param activeLow true if the LEDs light when the pin is LOW
    */
-  DiscreteLedSink(const LedPins* pins, uint8_t* levels, uint8_t count, bool activeLow = false)
-      : pins_(pins), levels_(levels), count_(count), activeLow_(activeLow) {}
+  DiscreteLedSink(const LedPins* pins, LedState* state, uint8_t count, bool activeLow = false)
+      : pins_(pins), state_(state), count_(count), activeLow_(activeLow), lastUs_(0) {}
 
   void begin() {
     for (uint8_t i = 0; i < count_; ++i) {
+      LedState& s = state_[i];
+      s.lit = 0;
       for (uint8_t c = 0; c < 3; ++c) {
+        s.level[c] = 0;
+        s.owed[c] = 0;
         const uint8_t pin = pinOf(i, c);
-        levels_[i * 6u + c] = 0;
-        levels_[i * 6u + 3u + c] = 0;
         if (pin == kNone) continue;
         pinMode(pin, OUTPUT);
         digitalWrite(pin, activeLow_ ? HIGH : LOW);
       }
     }
+    lastUs_ = (uint16_t)micros();
   }
 
   uint16_t pixelCount() const { return count_; }
   void setPixel(uint16_t index, uint8_t r, uint8_t g, uint8_t b) {
     if (index >= count_) return;
-    levels_[index * 6u] = r;
-    levels_[index * 6u + 1u] = g;
-    levels_[index * 6u + 2u] = b;
+    state_[index].level[0] = r;
+    state_[index].level[1] = g;
+    state_[index].level[2] = b;
   }
   void clear() {
     for (uint16_t i = 0; i < count_; ++i) setPixel(i, 0, 0, 0);
@@ -113,7 +162,8 @@ class DiscreteLedSink : public PixelSink {
   void scaleAll(uint8_t scale) {
     for (uint16_t i = 0; i < count_; ++i) {
       for (uint8_t c = 0; c < 3; ++c) {
-        levels_[i * 6u + c] = (uint8_t)(((uint16_t)levels_[i * 6u + c] * (uint16_t)scale) >> 8);
+        uint8_t& level = state_[i].level[c];
+        level = (uint8_t)(((uint16_t)level * (uint16_t)scale) >> 8);
       }
     }
   }
@@ -122,7 +172,7 @@ class DiscreteLedSink : public PixelSink {
       for (uint8_t c = 0; c < 3; ++c) {
         const uint8_t pin = pinOf(i, c);
         if (pin == kNone || !hasPwm(pin)) continue;
-        const uint8_t level = levels_[i * 6u + c];
+        const uint8_t level = state_[i].level[c];
         analogWrite(pin, activeLow_ ? (uint8_t)(255u - level) : level);
       }
     }
@@ -130,17 +180,28 @@ class DiscreteLedSink : public PixelSink {
 
   /** Software dimming of the pins without PWM. Call on every pass of loop(). */
   void service() {
+    // Time since the last call, in steps of 16 microseconds; what is left over counts next
+    // time, and a pause of more than 16 ms (the sketch was busy elsewhere) counts as 16 ms.
+    const uint16_t now = (uint16_t)micros();
+    uint16_t steps = (uint16_t)((uint16_t)(now - lastUs_) >> 4);
+    if (steps == 0) return;
+    lastUs_ = (uint16_t)(lastUs_ + (uint16_t)(steps << 4));
+    if (steps > 1000u) {
+      steps = 1000u;
+      lastUs_ = now;
+    }
     for (uint8_t i = 0; i < count_; ++i) {
+      LedState& s = state_[i];
       for (uint8_t c = 0; c < 3; ++c) {
         const uint8_t pin = pinOf(i, c);
         if (pin == kNone || hasPwm(pin)) continue;
-        // First-order sigma-delta: the pin is on whenever the accumulator overflows, so its
-        // average equals the requested level no matter how irregular the loop timing is.
-        const uint8_t level = levels_[i * 6u + c];
-        uint8_t& accumulator = levels_[i * 6u + 3u + c];
-        const uint8_t previous = accumulator;
-        accumulator = (uint8_t)(previous + level);
-        const bool on = level == 255 || accumulator < previous;
+        // First-order sigma-delta over time: what the pin should have given since the last
+        // call, minus what it gave; the pin is on while light is owed.
+        const uint8_t bit = (uint8_t)(1u << c);
+        const int32_t gave = (s.lit & bit) != 0 ? (int32_t)255 : (int32_t)0;
+        s.owed[c] += ((int32_t)s.level[c] - gave) * (int32_t)steps;
+        const bool on = s.level[c] == 255 || (s.level[c] != 0 && s.owed[c] > 0);
+        s.lit = on ? (uint8_t)(s.lit | bit) : (uint8_t)(s.lit & (uint8_t)~bit);
         digitalWrite(pin, on != activeLow_ ? HIGH : LOW);
       }
     }
@@ -164,9 +225,10 @@ class DiscreteLedSink : public PixelSink {
   }
 
   const LedPins* pins_;
-  uint8_t* levels_;
+  LedState* state_;
   uint8_t count_;
   bool activeLow_;
+  uint16_t lastUs_;
 };
 
 /** DiscreteLedSink with its working memory included. */
@@ -177,7 +239,7 @@ class DiscreteLeds : public DiscreteLedSink {
       : DiscreteLedSink(pins, storage_, Count, activeLow) {}
 
  private:
-  uint8_t storage_[Count * 6];
+  LedState storage_[Count];
 };
 
 }  // namespace itruss

@@ -21,6 +21,29 @@
 #include "Platform.h"
 #include "TrussModel.h"
 
+#if defined(__AVR__)
+#include <avr/io.h>  // RAMEND
+#endif
+
+/**
+ * 1 to factorise with pivoting. With it, 32-bit floats tell a mechanism from a structure
+ * correctly on every preset the solver tests try, up to 30 panels (61 joints); without it,
+ * only on smaller trusses (the plain factorisation is tested up to 8 panels, 17 joints, and
+ * an earlier version of it called 8-panel bridges with their top chord gone "stable").
+ * Pivoting costs about 520 bytes of flash on an AVR. Boards with less than 4 KB of RAM (Uno,
+ * Nano, Leonardo, Micro) cannot hold a truss bigger than that anyway, and are short of flash,
+ * so they leave it out. This is a setting for the whole build (the library is compiled on
+ * its own, so a #define in a sketch does not reach it): pass -DITRUSS_SOLVER_PIVOTING=1 as a
+ * build flag.
+ */
+#if !defined(ITRUSS_SOLVER_PIVOTING)
+#if defined(__AVR__) && defined(RAMEND) && RAMEND < 0x1000
+#define ITRUSS_SOLVER_PIVOTING 0
+#else
+#define ITRUSS_SOLVER_PIVOTING 1
+#endif
+#endif
+
 namespace itruss {
 
 enum SolveStatus {

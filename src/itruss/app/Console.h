@@ -5,7 +5,7 @@
  * Open the serial monitor at 115200 baud and type `help`. The console is how
  * the sculpture is calibrated, tuned and debugged without re-flashing, and its
  * telemetry stream (one JSON object per line) is what a PC, a browser or a
- * data logger listens to. See docs/SERIAL_PROTOCOL.md.
+ * data logger listens to. See docs/SERIAL_CONSOLE.md.
  *
  * Member and load-cell numbers are 1-based on the console (M1 is member 0).
  *
@@ -25,7 +25,10 @@
 
 namespace itruss {
 
-/** Everything the console can talk to. Only `structure` is required. */
+/**
+ * Everything the console can talk to. Every pointer may be null; commands that need a
+ * missing object say so (the Calibration example has load cells and settings, nothing else).
+ */
 struct ConsoleTargets {
   Structure* structure;
   LightEngine* lights;
@@ -45,11 +48,22 @@ class Console : public EventListener {
   /** Print the banner and register for events. Call after the structure has begun. */
   void begin();
 
-  /** Read pending input, run completed commands, emit telemetry. Never blocks. */
+  /**
+   * Read pending input, run completed commands, emit telemetry. The telemetry stream never
+   * waits for the port: a line goes out a piece at a time as the port's send buffer has room
+   * (on ports that can tell, see TextPort::writeRoom()). Replies to commands and event
+   * lines are written at once, and wait for the port if they have to.
+   */
   void update(uint32_t nowMs);
 
-  /** Telemetry period in ms; 0 switches the stream off (default). */
-  void setStreamMs(uint16_t periodMs) { streamMs_ = periodMs; }
+  /**
+   * Telemetry period in ms; 0 switches the stream off (default). Never faster than 20 ms,
+   * and never faster than the port can send the lines: a new line starts only when the
+   * previous one has gone.
+   */
+  void setStreamMs(uint16_t periodMs) {
+    streamMs_ = (periodMs != 0 && periodMs < 20) ? (uint16_t)20 : periodMs;
+  }
   uint16_t streamMs() const { return streamMs_; }
 
   /** Print the load cell readings a few times per second (the `watch` command). */
@@ -65,7 +79,10 @@ class Console : public EventListener {
   void printStatus();
   void printStructure();
   void printWatch();
-  void printTelemetry(uint32_t nowMs);
+  bool sendTelemetry(bool all);
+  void finishTelemetry() {
+    if (part_ != 0) sendTelemetry(true);
+  }
   void reply(FlashString message);
   SettingsTargets settingsTargets() const;
 
@@ -74,8 +91,11 @@ class Console : public EventListener {
   ConsoleTargets targets_;
   uint32_t lastStream_;
   uint32_t lastWatch_;
+  uint32_t lineAt_;  // time stamp of the telemetry line being sent
   uint16_t streamMs_;
   uint8_t length_;
+  uint8_t part_;     // where the telemetry line being sent has got to; 0 = no line
+  uint8_t item_;
   bool watch_;
   char line_[40];
 };

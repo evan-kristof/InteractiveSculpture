@@ -38,8 +38,18 @@ class DfPlayer : public AudioSink {
    * @param nowMs  current time; the module is given 1.5 s to index the card first
    */
   void begin(uint8_t volume, uint32_t nowMs);
+  /** 0..30. Sent ahead of anything that is waiting to be played. */
   void setVolume(uint8_t volume);
 
+  /**
+   * Ask for a sound. The module plays one file at a time, so:
+   *   - a more important sound replaces a less important one, at once;
+   *   - a less important one is dropped while the other is playing;
+   *   - a sound that is already playing is not started again;
+   *   - creaks never interrupt anything and are at least creakGapMs apart.
+   * From most to least important: alarm; collapse; snap, buckle, fault; boot, heal;
+   * warning, touch, tare; creak.
+   */
   void play(uint8_t sound, uint8_t intensity, uint8_t place);
   void update(uint32_t nowMs);
 
@@ -50,21 +60,21 @@ class DfPlayer : public AudioSink {
   static void buildFrame(uint8_t command, uint16_t parameter, uint8_t* out10);
 
  private:
-  struct Command {
-    uint8_t command;
-    uint16_t parameter;
-  };
-  void enqueue(uint8_t command, uint16_t parameter);
+  void send(uint8_t command, uint16_t parameter, uint16_t holdMs);
+  uint8_t occupiedBy();
 
   ByteSink& port_;
-  Command queue_[4];
-  uint32_t nextSendAt_;
-  uint32_t busyUntil_;
+  uint32_t holdSince_;    ///< nothing is sent until holdMs_ after this
+  uint32_t busySince_;    ///< playing_ runs until busyMs_ after this
   uint32_t lastCreakAt_;
   uint32_t now_;
-  uint8_t head_;
-  uint8_t queued_;
-  uint8_t playing_;
+  uint16_t holdMs_;
+  uint16_t busyMs_;
+  uint8_t playing_;       ///< the sound last sent, while it lasts; else kSoundNone
+  uint8_t waiting_;       ///< the sound to send next, or kSoundNone
+  uint8_t volume_;        ///< volume still to be sent, or 0xFF
+  bool sourceOwed_;       ///< the "play from the SD card" command is still to be sent
+  bool creaked_;          ///< lastCreakAt_ is meaningful
   bool started_;
 };
 

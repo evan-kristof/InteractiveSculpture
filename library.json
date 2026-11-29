@@ -18,15 +18,18 @@
   "platforms": "*",
   "headers": "InteractiveTruss.h",
   "dependencies": [
-    {"owner": "adafruit", "name": "Adafruit NeoPixel", "version": ">=1.10.0"}
+    {"owner": "adafruit", "name": "Adafruit NeoPixel", "version": ">=1.10.0"},
+    {"owner": "arduino-libraries", "name": "LiquidCrystal", "version": ">=1.0.7"}
   ],
   "examples": [
+    {"name": "Minimal", "base": "examples/Minimal", "files": ["Minimal.ino"]},
     {"name": "SimulatedDemo", "base": "examples/SimulatedDemo", "files": ["SimulatedDemo.ino"]},
     {"name": "ClassicTriangle", "base": "examples/ClassicTriangle", "files": ["ClassicTriangle.ino"]},
     {"name": "TwoCellTriangle", "base": "examples/TwoCellTriangle", "files": ["TwoCellTriangle.ino"]},
     {"name": "PrattBridge", "base": "examples/PrattBridge", "files": ["PrattBridge.ino"]},
     {"name": "Calibration", "base": "examples/Calibration", "files": ["Calibration.ino"]},
-    {"name": "SelfTest", "base": "examples/SelfTest", "files": ["SelfTest.ino"]}
+    {"name": "SelfTest", "base": "examples/SelfTest", "files": ["SelfTest.ino"]},
+    {"name": "Legacy2021Hardware", "base": "examples/Legacy2021Hardware", "files": ["Legacy2021Hardware.ino"]}
   ],
   "export": {
     "exclude": ["docs", "extras", "tests", "simulator", "tools", ".github"]

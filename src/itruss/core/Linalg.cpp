@@ -9,30 +9,70 @@
 namespace itruss {
 namespace linalg {
 
-bool choleskyFactor(float* a, uint8_t n, float relTolerance) {
+namespace {
+
+/// Index of element (i, j) of a symmetric matrix in packed storage, whichever is larger.
+uint16_t symmetricIndex(uint8_t i, uint8_t j) {
+  return i >= j ? packedIndex(i, j) : packedIndex(j, i);
+}
+
+}  // namespace
+
+bool choleskyFactor(float* a, uint8_t n, float relTolerance, float* work, bool pivot,
+                    uint8_t* labels, uint16_t labelCount) {
+  // work[i] is what is left of diagonal i after the columns factored so far.
   float maxDiagonal = 0.0f;
   for (uint8_t i = 0; i < n; ++i) {
-    const float d = a[packedIndex(i, i)];
-    if (d > maxDiagonal) maxDiagonal = d;
+    work[i] = a[packedIndex(i, i)];
+    if (work[i] > maxDiagonal) maxDiagonal = work[i];
   }
   if (!(maxDiagonal > 0.0f)) return false;
   const float pivotFloor = maxDiagonal * relTolerance;
 
   for (uint8_t j = 0; j < n; ++j) {
-    float* rowJ = a + packedIndex(j, 0);
-    float sum = rowJ[j];
-    for (uint8_t p = 0; p < j; ++p) sum -= rowJ[p] * rowJ[p];
-    if (!(sum > pivotFloor)) return false;  // written so NaN also fails
+    uint8_t best = j;
+    if (pivot) {
+      for (uint8_t i = (uint8_t)(j + 1u); i < n; ++i) {
+        if (work[i] > work[best]) best = i;
+      }
+    }
+    if (!(work[best] > pivotFloor)) return false;  // written so NaN also fails
 
-    const float diagonal = sqrtf(sum);
+    if (best != j) {
+      // Exchange rows and columns j and best of the symmetric matrix. Columns before j
+      // already hold L; the rest still holds the original entries. The two diagonals live
+      // in `work`, and the entry that joins j and best stays where it is.
+      for (uint8_t k = 0; k < n; ++k) {
+        if (k == j || k == best) continue;
+        float& x = a[symmetricIndex(j, k)];
+        float& y = a[symmetricIndex(best, k)];
+        const float t = x;
+        x = y;
+        y = t;
+      }
+      const float t = work[j];
+      work[j] = work[best];
+      work[best] = t;
+      for (uint16_t i = 0; labels != nullptr && i < labelCount; ++i) {
+        if (labels[i] == j) {
+          labels[i] = best;
+        } else if (labels[i] == best) {
+          labels[i] = j;
+        }
+      }
+    }
+
+    float* rowJ = a + packedIndex(j, 0);
+    const float diagonal = sqrtf(work[j]);
     const float inverse = 1.0f / diagonal;
     rowJ[j] = diagonal;
-
     for (uint8_t i = (uint8_t)(j + 1u); i < n; ++i) {
       float* rowI = a + packedIndex(i, 0);
       float s = rowI[j];
       for (uint8_t p = 0; p < j; ++p) s -= rowI[p] * rowJ[p];
-      rowI[j] = s * inverse;
+      s *= inverse;
+      rowI[j] = s;
+      work[i] -= s * s;
     }
   }
   return true;

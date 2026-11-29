@@ -35,10 +35,12 @@ namespace itruss {
 /** Per-channel working storage for an Hx711Bank. */
 struct Hx711Channel {
   int32_t raw;        ///< latest conversion, sign-extended
-  uint32_t lastData;  ///< time of the latest conversion
+  uint32_t lastData;  ///< time of the latest conversion delivered in good standing
+  uint32_t lastSeen;  ///< time of the latest conversion of any kind
   uint8_t dataPin;
   uint8_t clockPin;
   uint8_t flags;
+  uint8_t skip;       ///< conversions still to be read and thrown away
 };
 
 class Hx711Bank {
@@ -56,7 +58,15 @@ class Hx711Bank {
    */
   void begin(uint8_t gain, uint32_t nowMs);
 
-  /** A channel that produces nothing for this long is reported as timed out (default 600 ms). */
+  /**
+   * A channel that produces nothing for this long is reported as timed out (default 600 ms).
+   *
+   * Amplifiers on a shared clock wait for each other, but not for long: one that is more
+   * than a quarter of a second late loses its standing, and the others carry on without
+   * it. It is taken back only after a few conversions in a row at the normal pace. An
+   * amplifier with a loose wire, which answers now and then, therefore drops out, is
+   * reported, and cannot slow its neighbours down.
+   */
   void setTimeoutMs(uint16_t timeoutMs) { timeoutMs_ = timeoutMs; }
 
   /**
@@ -66,9 +76,14 @@ class Hx711Bank {
   uint8_t poll(uint32_t nowMs);
 
   uint8_t count() const { return count_; }
-  /** True once per new value; reading it clears it. */
+  /**
+   * True once per new value; reading it clears it. The first conversions after begin() and
+   * powerUp() are not handed out: the amplifier is still settling, and with gain 64 or 32 its
+   * very first result is still measured at the power-on setting (channel A, gain 128).
+   */
   bool takeFresh(uint8_t channel);
   int32_t raw(uint8_t channel) const { return channels_[channel].raw; }
+  /** True from the moment a channel times out until it has proved itself again. */
   bool timedOut(uint8_t channel) const;
 
   /** Put all amplifiers to sleep (about 1 microamp each) / wake them up again. */

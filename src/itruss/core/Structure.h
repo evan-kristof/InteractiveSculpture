@@ -78,7 +78,7 @@ enum EventType {
   kEventFaultCleared,
   kEventSensorLost,     ///< index = sensor that stopped delivering data
   kEventSensorBack,     ///< index = sensor that recovered
-  kEventAlarm,          ///< a load cell is near its real, physical rating: back off!
+  kEventAlarm,          ///< a load cell is near its real rating, or setAlarm(true) was called
   kEventAlarmCleared,
   kEventTare,           ///< sensors were zeroed (raised by the sensor layer)
   kEventCalibrated,     ///< index = sensor
@@ -110,7 +110,7 @@ struct Behavior {
   uint16_t healAnimMs;      ///< duration of the heal phase (1500)
   uint16_t smoothingMs;     ///< time constant of the displayed force (70)
   uint8_t directCollapseCount;  ///< direct mode: collapse after this many snaps; 0 = never
-  bool snapEnabled;         ///< false = colours only, nothing ever breaks
+  bool snapEnabled;         ///< false = no member snaps under load (snapMember() still works)
   bool autoHeal;            ///< false = stays broken until heal() is called
   Behavior();
 };
@@ -118,10 +118,12 @@ struct Behavior {
 enum ConfigError {
   kConfigOk = 0,
   kConfigNotStarted,
-  kConfigEmpty,         ///< no members
+  kConfigEmpty,         ///< nothing to solve: no members, or no joint is free to move
   kConfigUnstable,      ///< the truss as described is a mechanism: check supports and bracing
   kConfigUnobservable,  ///< the sensors cannot resolve the load points: add or move sensors
   kConfigNoMemory,      ///< storage too small for this truss: raise the Sculpture<> sizes
+                        ///< (the solver itself stops at 120 joints)
+  kConfigBadSensor,     ///< a sensor names a member or load point that does not exist
 };
 
 /** Memory handed to a Structure. Sculpture<> fills this in for you. */
@@ -170,6 +172,12 @@ class Structure {
    */
   ConfigError beginDirect(uint8_t memberCount, uint32_t nowMs = 0);
   bool setDirectCapacity(uint8_t member, float tension, float compression);
+  /**
+   * Tell the structure that member capacities were changed through truss() after begin().
+   * The automatic "hands off" threshold (Behavior::quietForce = 0) is derived from the
+   * weakest member and is worked out again here. setDirectCapacity() does this itself.
+   */
+  void capacitiesChanged();
 
   ConfigError error() const { return (ConfigError)error_; }
   bool directMode() const { return direct_; }
@@ -180,15 +188,27 @@ class Structure {
   void raise(uint8_t type, uint8_t index, uint8_t value, uint32_t nowMs);
 
   // ---- inputs -----------------------------------------------------------------------
-  /** Latest reading of a sensor in force units. valid = false marks it as faulted. */
+  /**
+   * Latest reading of a sensor in force units. valid = false marks it as faulted.
+   * A change of validity raises kEventSensorLost / kEventSensorBack at once, stamped with
+   * the time of the last update().
+   */
   void setSensor(uint8_t sensor, float force, bool valid = true);
   /**
-   * Hardware protection. Set while any load cell is near its real, physical rating; the
-   * light and sound engines then drop everything and tell people to back off.
+   * Hardware protection. While an alarm is set, the light and sound engines drop everything
+   * and tell people to back off. There are two inputs and either one raises it:
+   * setSensorAlarm() belongs to the sensor layer (Sculpture<> sets it on every pass while a
+   * load cell is near its real, physical rating); setAlarm() is the sketch's own, for a
+   * limit switch, a tilt sensor, a supervisor's button.
    */
-  void setAlarm(bool active) { alarmRequested_ = active; }
+  void setAlarm(bool active) { userAlarm_ = active; }
+  void setSensorAlarm(bool active) { sensorAlarm_ = active; }
   bool alarm() const { return alarm_; }
-  /** Override the sensors with known loads (demo mode, simulator, tests). */
+  /**
+   * Override the sensors with known loads (demo mode, simulator, tests). A value that is
+   * not a finite number is taken as zero, as is a sensor reading of that kind in
+   * setSensor() (which also marks that sensor as faulted).
+   */
   void injectLoads(const float* loads);
   /** Direct-mode equivalent of injectLoads(). */
   void injectMemberForces(const float* forces);
@@ -226,9 +246,16 @@ class Structure {
   const TrussSolver& solver() const { return solver_; }
 
   // ---- commands ---------------------------------------------------------------------
-  /** Mend everything now. */
+  /**
+   * Mend everything now. During a sensor fault the members are mended without the show,
+   * and the structure stays in kStateFault until the sensors are back.
+   */
   void heal(uint32_t nowMs);
-  /** Break a member on purpose (console command, demos, tests). */
+  /**
+   * Break a member on purpose (console command, demos, tests).
+   * @return false if it cannot be broken now: no such member, already broken, or the
+   *         structure is collapsed, healing or in a sensor fault.
+   */
   bool snapMember(uint8_t member, uint8_t failure, uint32_t nowMs);
 
  private:
@@ -243,6 +270,7 @@ class Structure {
   void resetRuntime(uint32_t nowMs);
   void doSnap(uint8_t m, uint8_t failure, uint32_t nowMs);
   void startHeal(uint32_t nowMs);
+  void mend(uint32_t nowMs);
   void assignPlaces();
   float autoQuietForce() const;
 
@@ -259,7 +287,8 @@ class Structure {
   uint32_t lastUpdate_;
   uint32_t stateSince_;
   uint32_t quietSince_;
-  uint32_t holdOffUntil_;
+  uint32_t holdOffSince_;
+  uint32_t holdOffMs_;
   float peakUtilization_;
   float inputLevel_;
   float quietForce_;
@@ -276,7 +305,9 @@ class Structure {
   bool injected_;
   bool sensorsDirty_;
   bool estimatorOk_;
-  bool alarmRequested_;
+  bool holdOff_;
+  bool userAlarm_;
+  bool sensorAlarm_;
   bool alarm_;
   bool resolvePending_;
   bool quiet_;

@@ -13,7 +13,7 @@
  *                                    per member; fewer LEDs simply show fewer members)
  *
  * Wiring
- *   LED strip data -> ITRUSS_PIN_PIXELS   (Uno: D6, ESP32: GPIO16, Pico: GP16; docs/BOARDS.md)
+ *   LED strip data -> ITRUSS_PIN_PIXELS   (Uno: D6, ESP32: GPIO13, Pico: GP16; docs/BOARDS.md)
  *   buzzer         -> ITRUSS_PIN_BUZZER   (Uno: D9, ESP32: GPIO25, Pico: GP17)
  *   LED power      -> a 5 V supply sized for your strip; never from the board's 5 V pin for
  *                     more than a handful of LEDs. kLedBudgetMilliamps caps the draw.
@@ -57,7 +57,7 @@ void describeTruss() {
 
 Adafruit_NeoPixel strip(kMembers * kPixelsPerMember, ITRUSS_PIN_PIXELS, NEO_GRB + NEO_KHZ800);
 NeoPixelSink<Adafruit_NeoPixel> pixels(strip);
-BuzzerAudio buzzer(ITRUSS_PIN_BUZZER);
+Buzzer<ITRUSS_PIN_BUZZER> buzzer;
 
 void setup() {
   strip.begin();

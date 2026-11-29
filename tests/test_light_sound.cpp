@@ -4,7 +4,9 @@
  * SPDX-License-Identifier: MIT
  */
 #include <algorithm>
+#include <cstdio>
 #include <numeric>
+#include <string>
 #include <vector>
 
 #include "InteractiveTruss.h"
@@ -216,53 +218,311 @@ TEST(lights_collapse_takes_the_surviving_members_down) {
   }
 }
 
-TEST(lights_never_flash_more_than_three_times_a_second) {
-  // The sculpture stands in public, in the dark. WCAG 2.3.1: no more than three flashes in
-  // any one-second period. A flash here = the total light output swinging from the lower
-  // third of its range into the upper third (sparkle and flow are ripples, not flashes).
-  // Counted with the full show running (gamma, flow, attract).
-  auto worstSecond = [](Rig& rig, uint32_t durationMs, float utilization) {
-    std::vector<long> level;
-    for (uint32_t t = 0; t < durationMs; t += 10) {
-      rig.run(5, utilization);  // run() steps 5 ms twice: one sample per 10 ms
-      level.push_back(rig.pixels.sum(0, rig.pixels.pixelCount()));
+namespace {
+
+/**
+ * Counts flashes the way WCAG 2.3.1 defines them: a flash is a pair of opposing changes in
+ * relative luminance of 10 % or more of the maximum, where the darker state is below 80 %.
+ * The guideline allows three in any one-second period.
+ *
+ * Luminance is taken per member and for the sculpture as a whole, from the values that go
+ * to the LEDs (PWM duty is linear light). Whole-strip counting alone is not enough: a
+ * member that flickers by itself is still a flickering light a metre from somebody's eyes.
+ */
+struct FlashMeter {
+  struct Region {
+    int first = 0, count = 0;
+    int direction = 0;           // +1 rising, -1 falling, 0 not known yet
+    double low = 2.0, high = -1.0, extreme = 0.0;
+    std::vector<int> swings;     // frame numbers of the changes of 10 % or more
+  };
+  std::vector<Region> regions;
+  int frame = 0;
+  double step;  // the change that counts: a tenth of full brightness in the guideline
+
+  /// One region per member, and a last one for everything.
+  template <typename Lights>
+  FlashMeter(const Lights& lights, int members, int pixels, double smallestChange = 0.10)
+      : step(smallestChange) {
+    for (int m = 0; m < members; ++m) {
+      Region r;
+      r.first = lights.segment((uint8_t)m).first;
+      r.count = lights.segment((uint8_t)m).count;
+      if (r.count > 0) regions.push_back(r);
     }
-    const long low = *std::min_element(level.begin(), level.end());
-    const long high = *std::max_element(level.begin(), level.end());
-    std::vector<int> rising(level.size(), 0);
-    bool bright = level[0] > (low + high) / 2;
-    for (size_t i = 1; i < level.size(); ++i) {
-      if (!bright && level[i] > low + (high - low) * 2 / 3) {
-        bright = true;
-        rising[i] = 1;
-      } else if (bright && level[i] < low + (high - low) / 3) {
-        bright = false;
+    Region all;
+    all.count = pixels;
+    regions.push_back(all);
+  }
+
+  void sample(const fakes::PixelBuffer& px) {
+    for (Region& r : regions) {
+      double sum = 0.0;
+      for (int i = r.first; i < r.first + r.count; ++i) {
+        sum += 0.2126 * px.r(i) + 0.7152 * px.g(i) + 0.0722 * px.b(i);
+      }
+      const double x = sum / (255.0 * r.count);
+      if (r.direction == 0) {
+        r.low = std::min(r.low, x);
+        r.high = std::max(r.high, x);
+        if (x - r.low >= step && r.low < 0.80) {
+          r.direction = 1;
+          r.extreme = x;
+          r.swings.push_back(frame);
+        } else if (r.high - x >= step && x < 0.80) {
+          r.direction = -1;
+          r.extreme = x;
+          r.swings.push_back(frame);
+        }
+      } else if (r.direction > 0) {
+        if (x > r.extreme) {
+          r.extreme = x;
+        } else if (r.extreme - x >= step && x < 0.80) {
+          r.direction = -1;
+          r.extreme = x;
+          r.swings.push_back(frame);
+        }
+      } else {
+        if (x < r.extreme) {
+          r.extreme = x;
+        } else if (x - r.extreme >= step && r.extreme < 0.80) {
+          r.direction = 1;
+          r.extreme = x;
+          r.swings.push_back(frame);
+        }
       }
     }
+    ++frame;
+  }
+
+  /// The most changes of 10 % or more that any region shows in any second (two = one flash).
+  /// When that is more than `allowed`, says where and when, to make a failure readable.
+  int worstSwingsPerSecond(int allowed = 1000, int framesPerSecond = 50) const {
     int worst = 0;
-    for (size_t i = 0; i + 100 <= rising.size(); ++i) {
-      worst = std::max(worst, std::accumulate(rising.begin() + (long)i, rising.begin() + (long)i + 100, 0));
+    for (size_t region = 0; region < regions.size(); ++region) {
+      const Region& r = regions[region];
+      for (size_t i = 0; i < r.swings.size(); ++i) {
+        int n = 0;
+        for (size_t j = i; j < r.swings.size() && r.swings[j] - r.swings[i] < framesPerSecond; ++j)
+          ++n;
+        if (n > allowed && n > worst) {
+          std::printf("    flash meter: region %d of %d (the last is the whole strip), changes at",
+                      (int)region, (int)regions.size());
+          for (int k = 0; k < n; ++k) std::printf(" %d", r.swings[i + (size_t)k] * 20);
+          std::printf(" ms\n");
+        }
+        worst = std::max(worst, n);
+      }
     }
-    return high - low < 3 * 255 ? 0 : worst;  // a steady picture has no flashes at all
-  };
+    return worst;
+  }
+};
 
-  Rig alarm(false);
-  alarm.run(1500, 0.3f);
-  alarm.st().setAlarm(true);
-  const int alarmFlashes = worstSecond(alarm, 4000, 0.3f);
-  CHECK(alarmFlashes >= 1 && alarmFlashes <= 3);
+/// Three flashes = six changes. One more change is the start of a fourth flash.
+const int kMostSwings = 6;
 
-  Rig warning(false);
-  warning.sculpture.behavior().snapEnabled = false;
-  warning.run(1500, 0.5f);
-  const int pulses = worstSecond(warning, 4000, 0.99f);
-  CHECK(pulses >= 1 && pulses <= 3);
+/// Run `sculpture` for `ms`, calling `drive(t)` before every 5 ms tick, and meter the LEDs.
+template <typename S, typename Drive>
+void meter(FlashMeter& flashes, S& sculpture, fakes::PixelBuffer& px, uint32_t& now, uint32_t ms,
+           Drive drive) {
+  for (const uint32_t end = now + ms; now < end; now += 5) {
+    drive(now);
+    sculpture.update(now);
+    if (now % 20 == 0) flashes.sample(px);
+  }
+}
 
-  Rig collapse(false);
-  collapse.run(1500, 0.5f);
-  const int flickers = worstSecond(collapse, 3000, 1.25f);  // snap, collapse and what follows
-  CHECK_EQ(collapse.st().state(), kStateCollapsed);
-  CHECK(flickers >= 1 && flickers <= 3);
+}  // namespace
+
+TEST(lights_never_flash_more_than_three_times_a_second) {
+  // The sculpture stands in public, in the dark, at full LED brightness. Every effect, with
+  // the full show running (gamma, flow, attract, boot sweep), on every member and on the
+  // sculpture as a whole.
+
+  // ---- the triangle, 12 LEDs per member ----
+  {
+    Rig rig(false);  // boot sweep included
+    FlashMeter boot(rig.sculpture.lights(), 3, rig.pixels.pixelCount());
+    meter(boot, rig.sculpture, rig.pixels, rig.now, 2500, [&](uint32_t) {});
+    CHECK(boot.worstSwingsPerSecond(kMostSwings) <= kMostSwings);
+    CHECK(boot.worstSwingsPerSecond() >= 2);  // the meter does see the sweep
+
+    for (float utilization : {0.35f, 0.65f, 0.75f, 0.88f, 0.93f, 0.99f}) {
+      Rig held(false);
+      held.sculpture.behavior().snapEnabled = false;
+      held.run(2000, utilization);
+      FlashMeter flashes(held.sculpture.lights(), 3, held.pixels.pixelCount());
+      const float loads[2] = {utilization * 10.0f / 0.57735f, 0.0f};
+      meter(flashes, held.sculpture, held.pixels, held.now, 5000,
+            [&](uint32_t) { held.st().injectLoads(loads); });
+      CHECK(flashes.worstSwingsPerSecond(kMostSwings) <= kMostSwings);
+    }
+
+    Rig alarm(false);
+    alarm.run(2000, 0.3f);
+    alarm.st().setAlarm(true);
+    FlashMeter alarmFlashes(alarm.sculpture.lights(), 3, alarm.pixels.pixelCount());
+    const float light[2] = {0.3f * 10.0f / 0.57735f, 0.0f};
+    meter(alarmFlashes, alarm.sculpture, alarm.pixels, alarm.now, 5000,
+          [&](uint32_t) { alarm.st().injectLoads(light); });
+    CHECK(alarmFlashes.worstSwingsPerSecond(kMostSwings) <= kMostSwings);
+    CHECK(alarmFlashes.worstSwingsPerSecond() >= 2);
+
+    // Snap, collapse, the wreck, the heal, and back to rest: one continuous recording.
+    Rig life(false);
+    life.run(2000, 0.5f);
+    FlashMeter flashes(life.sculpture.lights(), 3, life.pixels.pixelCount());
+    const float heavy[2] = {1.25f * 10.0f / 0.57735f, 0.0f};
+    const float none[2] = {0.0f, 0.0f};
+    meter(flashes, life.sculpture, life.pixels, life.now, 3000,
+          [&](uint32_t) { life.st().injectLoads(heavy); });
+    CHECK_EQ(life.st().state(), kStateCollapsed);
+    meter(flashes, life.sculpture, life.pixels, life.now, 9000,
+          [&](uint32_t) { life.st().injectLoads(none); });
+    CHECK_EQ(life.st().state(), kStateRest);
+    CHECK(flashes.worstSwingsPerSecond(kMostSwings) <= kMostSwings);
+    CHECK(flashes.worstSwingsPerSecond() >= 2);
+  }
+
+  // ---- short segments and single LEDs: one, three and eight "pixels" per member ----
+  for (int perMember : {1, 3, 8}) {
+    for (float force : {7.6f, 8.8f, 9.3f, 9.9f}) {  // of a capacity of 10: warning to critical
+      DirectSculpture<3> direct;
+      fakes::PixelBuffer px(3 * perMember);
+      direct.attachPixels(&px);
+      direct.lights().mapEvenly(3, (uint16_t)perMember);
+      direct.setCapacityAll(10.0f, 10.0f);
+      direct.behavior().snapEnabled = false;
+      direct.begin(0);
+      uint32_t now = 0;
+      const float forces[3] = {force, -force, 0.4f * force};
+      FlashMeter warmUp(direct.lights(), 3, px.pixelCount());
+      meter(warmUp, direct, px, now, 3000,
+            [&](uint32_t) { direct.structure().injectMemberForces(forces); });
+      FlashMeter flashes(direct.lights(), 3, px.pixelCount());
+      meter(flashes, direct, px, now, 5000,
+            [&](uint32_t) { direct.structure().injectMemberForces(forces); });
+      CHECK(flashes.worstSwingsPerSecond(kMostSwings) <= kMostSwings);
+    }
+  }
+
+  // ---- the whole life of a member, on members of every length, in every palette, with and
+  //      without gamma correction: a pull that snaps one member, a shove that buckles a second
+  //      and brings the structure down, the wreck, the heal. Four rounds each, so that the
+  //      breaks fall in different places. ----
+  for (int perMember : {1, 2, 3, 5, 8, 12, 30}) {
+    for (int palette = 0; palette < kPaletteCount; ++palette) {
+      for (bool gamma : {true, false}) {
+        DirectSculpture<3> direct;
+        fakes::PixelBuffer px(3 * perMember);
+        direct.attachPixels(&px);
+        direct.lights().mapEvenly(3, (uint16_t)perMember);
+        direct.lights().setPalette((uint8_t)palette);
+        direct.lights().config().gamma = gamma;
+        direct.setCapacityAll(10.0f, 10.0f);
+        direct.behavior().directCollapseCount = 2;
+        direct.begin(0);
+        uint32_t now = 0;
+        FlashMeter flashes(direct.lights(), 3, px.pixelCount());
+        for (int round = 0; round < 4; ++round) {
+          const uint32_t start = now;
+          meter(flashes, direct, px, now, 11000, [&](uint32_t t) {
+            const uint32_t age = t - start;
+            float forces[3] = {0.0f, 0.0f, 0.0f};
+            if (age >= 1000 && age < 3500) {
+              forces[0] = std::min(12.5f, 7.0f + (float)(age - 1000) * 0.004f);
+              forces[1] = age >= 2800 ? -12.5f : -3.0f;
+              forces[2] = 2.0f;
+            }
+            direct.structure().injectMemberForces(forces);
+          });
+          CHECK_EQ(direct.structure().state(), kStateRest);
+        }
+        CHECK(flashes.worstSwingsPerSecond(kMostSwings) <= kMostSwings);
+        CHECK(flashes.worstSwingsPerSecond() >= 2);
+      }
+    }
+  }
+
+  // ---- the bridge: 23 members, ten LEDs each; damage, collapse from one end, heal ----
+  {
+    Sculpture<12, 23, 5, 5> bridge;
+    fakes::PixelBuffer px(230);
+    presets::pratt(bridge.truss(), 6, 0.30f, 0.30f, true);
+    bridge.truss().setCapacityBySlenderness(40.0f, 18.0f, 0.30f);
+    bridge.attachPixels(&px);
+    bridge.lights().mapEvenly(23, 10);
+    CHECK_EQ(bridge.begin(0), kConfigOk);
+    uint32_t now = 0;
+    FlashMeter flashes(bridge.lights(), 23, px.pixelCount());
+    const float push[5] = {0.0f, 0.0f, 22.0f, 0.0f, 0.0f};
+    const float wreck[5] = {400.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    const float none[5] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    meter(flashes, bridge, px, now, 4000, [&](uint32_t) { bridge.structure().injectLoads(push); });
+    meter(flashes, bridge, px, now, 4000, [&](uint32_t) { bridge.structure().injectLoads(wreck); });
+    CHECK_EQ(bridge.structure().state(), kStateCollapsed);
+    meter(flashes, bridge, px, now, 9000, [&](uint32_t) { bridge.structure().injectLoads(none); });
+    CHECK_EQ(bridge.structure().state(), kStateRest);
+    CHECK(flashes.worstSwingsPerSecond(kMostSwings) <= kMostSwings);
+  }
+}
+
+TEST(lights_that_travel_glide_from_led_to_led) {
+  // The recoil of a snap and the seam of a heal move along a member. Drawn with hard edges
+  // they hop from LED to LED, and the member as a whole flickers at the rate of the hopping.
+  // Drawn with edges one LED spacing wide, the light of a member only falls during a recoil,
+  // and rises once and falls once during a heal. Members with few LEDs are the hard case
+  // (and have no sparks, which would blur the measurement). The meter is set finer here
+  // than the flash guideline asks for.
+  const double kFine = 0.06;
+  for (int perMember : {2, 3, 4, 5, 6, 7}) {
+    for (bool gamma : {true, false}) {
+      DirectSculpture<3> direct;
+      fakes::PixelBuffer px(3 * perMember);
+      direct.attachPixels(&px);
+      direct.lights().mapEvenly(3, (uint16_t)perMember);
+      direct.lights().config().gamma = gamma;
+      direct.lights().config().bootSweep = false;
+      direct.lights().config().attract = false;
+      direct.setCapacityAll(10.0f, 10.0f);
+      direct.begin(0);
+      uint32_t now = 0;
+      const float none[3] = {0.0f, 0.0f, 0.0f};
+      auto idle = [&](uint32_t) { direct.structure().injectMemberForces(none); };
+      for (int round = 0; round < 8; ++round) {
+        FlashMeter settle(direct.lights(), 3, px.pixelCount());
+        meter(settle, direct, px, now, 500, idle);
+        CHECK(direct.structure().snapMember(0, (uint8_t)(round % 2 ? kFailBuckle : kFailRupture),
+                                            now));
+
+        // The white flash, then the recoil: the light only goes down.
+        FlashMeter flash(direct.lights(), 3, px.pixelCount(), kFine);
+        meter(flash, direct, px, now, 100, idle);
+        FlashMeter recoil(direct.lights(), 3, px.pixelCount(), kFine);
+        meter(recoil, direct, px, now, 440, idle);
+        CHECK_EQ((int)recoil.regions[0].swings.size(), 1);
+        CHECK_EQ(recoil.regions[0].direction, -1);
+
+        // The wreck glows quietly until the heal starts.
+        FlashMeter wreck(direct.lights(), 3, px.pixelCount());
+        meter(wreck, direct, px, now, 1900, idle);
+        CHECK_EQ(direct.structure().state(), kStateActive);
+        CHECK(wreck.regions[0].swings.empty());
+
+        // The heal: up once, down once.
+        FlashMeter heal(direct.lights(), 3, px.pixelCount(), kFine);
+        meter(heal, direct, px, now, 1800, idle);
+        CHECK_EQ(direct.structure().state(), kStateRest);
+        CHECK_EQ((int)heal.regions[0].swings.size(), 2);
+        if (recoil.regions[0].swings.size() != 1 || heal.regions[0].swings.size() != 2) {
+          std::printf(
+              "    %d LEDs, gamma %d, break at %d: %d changes in the recoil, %d in the heal\n",
+              perMember, (int)gamma, (int)direct.structure().member(0).breakAt,
+              (int)recoil.regions[0].swings.size(), (int)heal.regions[0].swings.size());
+        }
+      }
+    }
+  }
 }
 
 TEST(lights_heal_sweeps_from_the_joints_and_ends_at_rest) {
@@ -767,4 +1027,115 @@ TEST(dfplayer_policy_one_voice_loudest_wins_creaks_rationed) {
   player.play(kSoundWarning, 100, 128);
   runTo(11100);
   CHECK_EQ(tracks().back(), kSoundWarning);
+}
+
+namespace {
+
+/// A DFPlayer on a wire that remembers when each frame went out.
+struct Jukebox {
+  fakes::ByteLog port;
+  DfPlayer player{port};
+  uint32_t t = 0;
+  std::vector<uint32_t> sentAt;
+
+  explicit Jukebox(uint8_t volume = 24, uint32_t startAt = 0) : t(startAt) {
+    player.begin(volume, startAt);
+  }
+  void runTo(uint32_t until) {
+    for (; t != until; ++t) {
+      const size_t before = port.frames.size();
+      player.update(t);
+      if (port.frames.size() != before) sentAt.push_back(t);
+    }
+  }
+  /// What went out on the wire: "9" select card, "6:nn" volume, "p:nn" play track nn.
+  std::string wire() const {
+    std::string out;
+    for (const auto& f : port.frames) {
+      if (!out.empty()) out += ' ';
+      if (f[3] == 0x09) out += "9";
+      if (f[3] == 0x06) out += "6:" + std::to_string(f[6]);
+      if (f[3] == 0x12) out += "p:" + std::to_string(f[6]);
+    }
+    return out;
+  }
+};
+
+}  // namespace
+
+TEST(dfplayer_never_loses_its_set_up_however_busy_the_start_is) {
+  // Power-up with a load cell unplugged: boot chime, a fault, another fault and the tare
+  // beep all ask to be played while the module is still indexing its card. The old
+  // four-entry queue threw the oldest entries away, and those were "use the SD card" and
+  // the volume: the module then played at its own power-on volume until the next reboot.
+  Jukebox j(24);
+  j.player.play(kSoundBoot, 200, 128);
+  j.runTo(600);
+  j.player.play(kSoundFault, 180, 128);
+  j.runTo(700);
+  j.player.play(kSoundFault, 180, 128);
+  j.runTo(900);
+  j.player.play(kSoundTare, 160, 128);
+  j.runTo(4000);
+  // Set-up first, then one sound: the most important of those that asked.
+  CHECK(j.wire() == "9 6:24 p:" + std::to_string((int)kSoundFault));
+  CHECK(j.sentAt.size() == 3 && j.sentAt[0] >= 1500 && j.sentAt[2] - j.sentAt[1] >= 60);
+}
+
+TEST(dfplayer_knows_when_a_sample_really_started) {
+  // The boot chime is asked for at once but only leaves after the module is ready, at
+  // about 1.6 s, and lasts 1.5 s from then. A visitor's first touch at 2 s must not cut it
+  // (the player used to count from the moment of asking, and thought itself free at 1.5 s).
+  Jukebox j(20);
+  j.player.play(kSoundBoot, 200, 128);
+  j.runTo(2000);
+  j.player.play(kSoundTouch, 120, 128);
+  j.player.play(kSoundTare, 160, 128);  // nor does the "tare done" beep of the start-up tare
+  j.runTo(3000);
+  CHECK(j.wire() == "9 6:20 p:" + std::to_string((int)kSoundBoot));
+  j.runTo(3200);
+  j.player.play(kSoundTouch, 120, 128);  // the chime is over: now it may
+  j.runTo(3300);
+  CHECK(j.wire() == "9 6:20 p:1 p:" + std::to_string((int)kSoundTouch));
+}
+
+TEST(dfplayer_lets_the_alarm_play_to_the_end) {
+  // The sound engine asks for the alarm every 0.7 s while it lasts; the sample is 1.1 s
+  // long. Each request used to restart it, so only its first 0.7 s were ever heard.
+  Jukebox j(20);
+  j.runTo(2000);
+  for (uint32_t at = 2000; at < 7000; at += 700) {
+    j.runTo(at);
+    j.player.play(kSoundAlarm, 255, 128);
+  }
+  j.runTo(7000);
+  std::vector<uint32_t> alarms(j.sentAt.begin() + 2, j.sentAt.end());
+  CHECK(alarms.size() >= 3 && alarms.size() <= 4);
+  for (size_t i = 1; i < alarms.size(); ++i) CHECK(alarms[i] - alarms[i - 1] >= 1200);
+}
+
+TEST(dfplayer_is_not_confused_by_a_long_silence_or_the_clock_wrapping) {
+  // More than 2^31 ms (24.9 days) without a sound: "busy until" used to be an absolute time
+  // compared as a signed difference, which then read as "busy" for the next 24.9 days.
+  Jukebox quiet(20);
+  quiet.runTo(3000);
+  quiet.player.play(kSoundHeal, 200, 128);
+  quiet.runTo(4000);
+  quiet.t = 0x80000000u + 20000u;  // a month later
+  quiet.player.update(quiet.t);
+  quiet.player.play(kSoundTouch, 120, 128);  // less important than the heal of a month ago
+  quiet.runTo(quiet.t + 200);
+  quiet.player.play(kSoundCreak, 100, 128);
+  quiet.runTo(quiet.t + 200);
+  CHECK(quiet.wire() == "9 6:20 p:8 p:2");  // the touch plays; the creak waits its turn
+  quiet.runTo(quiet.t + 2000);
+  quiet.player.play(kSoundCreak, 100, 128);
+  quiet.runTo(quiet.t + 200);
+  CHECK(quiet.wire() == "9 6:20 p:8 p:2 p:3");
+
+  // Starting shortly before the millisecond clock wraps.
+  Jukebox wrap(20, 0xFFFFFFFFu - 1000u);
+  wrap.player.play(kSoundBoot, 200, 128);
+  wrap.runTo(3000u);  // through the wrap
+  CHECK(wrap.wire() == "9 6:20 p:1");
 }

@@ -25,7 +25,11 @@ void LoadCellArrayBase::poll(uint32_t nowMs) {
     } else if (bank_.timedOut(i) && cells_[i].fault() != LoadCell::kFaultMissing) {
       cells_[i].markMissing();
     }
-    cells_[i].takeTareDone();
+    // A tare that finishes outside tareAll() is the first tare of a cell that was not there
+    // at power-up and has just turned up: say so, as for any other tare.
+    if (cells_[i].takeTareDone() && !tarePending_ && structure_ != nullptr) {
+      structure_->raise(kEventTare, i, 0, nowMs);
+    }
     // A cell that is not answering cannot finish its tare; do not wait for it.
     if (cells_[i].taring() && cells_[i].fault() == LoadCell::kFaultNone) stillTaring = true;
   }

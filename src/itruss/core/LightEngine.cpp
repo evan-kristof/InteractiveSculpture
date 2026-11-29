@@ -2,10 +2,12 @@
  * @file LightEngine.cpp
  *
  * A note on flashing. This runs in public spaces, in the dark, at full LED brightness, so
- * no effect here flashes a large part of the sculpture more than three times in any second
- * (the general flash threshold of WCAG 2.3.1): the collapse flickers white twice, the alarm
- * alternates 1.4 times a second, and a warning pulse stays at or below 2 Hz. Keep it that
- * way when adding effects; tests/test_light_sound.cpp counts the flashes.
+ * no effect here flashes more than three times in any second (the general flash threshold
+ * of WCAG 2.3.1), neither the sculpture as a whole nor any one member: a warning pulse
+ * stays at about 1.5 Hz at most, a snap is one flash on one member, the collapse flickers white
+ * twice, the alarm alternates 1.4 times a second, and random sparkle is rationed (see
+ * kGlintHoldShift). Keep it that way when adding effects; tests/test_light_sound.cpp
+ * measures every effect on every member.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -22,17 +24,37 @@ const uint16_t kBootFadeMs = 360;        // white fade-out at the end
 const uint16_t kSnapFlashMs = 70;        // full white
 const uint16_t kSnapRecoilMs = 450;      // light retreats from the break
 const uint16_t kSnapEmberMs = 2600;      // sparks die away
+const uint16_t kEmberRiseMs = 250;       // the glow at the break swells, it does not pop up
 const uint16_t kCollapseStrobeMs = 320;  // everything flickers red / white ...
 const uint8_t kCollapseBlinkMs = 80;     // ... changing this often: two white flashes in all
 const uint16_t kAlarmHalfPeriodMs = 350; // alarm: red / white, 1.4 times per second
 const uint8_t kCollapseWaveMs = 5;       // delay per unit of distance from the failure
-const uint16_t kCollapseFlashMs = 110;   // last flash of a member before it goes out
+const uint16_t kCollapseFadeMs = 110;    // a member going out as the darkness reaches it
 const uint16_t kCollapseSparkMs = 1800;  // sparks after it went out
 
 // ---- look ----------------------------------------------------------------------------
 const uint8_t kFlowDepth = 84;     // strength of the travelling bands (of 255)
 const uint8_t kAttractGlow = 70;   // extra brightness of the resting wave
 const uint8_t kSteadyEmber = 26;   // glow that marks the break until the member heals
+
+// Random sparkle is the one thing here that could turn into flicker, so it is rationed.
+// At most one LED in every eight is lit by it at a time (see glint()), which keeps what it
+// adds to a member's light below the tenth that would make it a flash; members with fewer
+// than eight LEDs get none at all; a pattern stays put for 2^4 frames (a third of a second
+// at 50 frames per second), sparks for 2^3; and the glints of a member near its limit lift
+// an LED by a fixed amount instead of making it white.
+const uint8_t kGlintHoldShift = 4;
+const uint8_t kSparkHoldShift = 3;
+const uint8_t kGlintLift = 96;
+
+// Light that travels along a member (the weld seam of a heal, the recoil of a snap) is
+// drawn with soft edges that are at least one LED spacing wide, so it glides from LED to
+// LED. With hard edges it hops, and on a member of a dozen LEDs a hopping light is the
+// whole member flickering ten times a second. Widths are in 1/255 of the distance between
+// a joint and the break.
+const uint8_t kSeamEdge = 20;    // least width of a leading edge
+const uint8_t kSeamTail = 120;   // least length of the glow that cools behind a weld seam
+const uint8_t kRecoilEdge = 40;  // least length of the white-hot end of a recoiling member
 
 const Palette kPalettes[kPaletteCount] ITRUSS_FLASH = {
     // kPaletteEmberIce
@@ -125,6 +147,44 @@ uint8_t progress8(uint32_t ageMs, uint16_t durationMs) {
   if (durationMs == 0 || ageMs >= durationMs) return 255;
   return (uint8_t)((ageMs * (uint32_t)255) / durationMs);
 }
+
+/// Rationed random sparkle. A member's LEDs are taken in runs of eight (what is left over
+/// is shared between its two ends and never sparkles, so a member of fewer than eight LEDs
+/// has none). In each run one LED is picked, and it is lit with a probability of `chance`
+/// in 32: `chance` in 256 for each LED, and never more than one LED in eight at a time. The
+/// pick holds for 2^holdShift frames.
+bool glint(uint16_t frame, uint8_t member, const Segment& seg, uint16_t led, uint8_t holdShift,
+           uint8_t chance) {
+  const uint16_t spare = (uint16_t)((seg.count & 7u) >> 1);
+  if (led < spare) return false;
+  const uint16_t at = (uint16_t)(led - spare);
+  if ((uint16_t)(at >> 3) >= (uint16_t)(seg.count >> 3)) return false;
+  const uint8_t dice =
+      hash8((uint16_t)(member * 251u + (at >> 3)), (uint16_t)(frame >> holdShift));
+  return (uint8_t)(at & 7u) == (uint8_t)(dice & 7u) && (uint8_t)(dice >> 3) < chance;
+}
+
+/// Widths for light that travels along a member, on the scale of BreakScale::distance()
+/// (255 = from the break to a joint). The break does not sit in the middle, so the LEDs of
+/// the shorter half are further apart on that scale; the wider spacing is used for both.
+struct Seam {
+  uint8_t edge;        // width of a leading edge: one LED spacing, kSeamEdge at least
+  uint16_t reach;      // length of what follows the edge: two edges, `least` at least
+  uint16_t edgeSlope;  // ramps from 0 to 255 over those widths: (x * slope) >> 8
+  uint16_t reachSlope;
+
+  Seam(const Segment& seg, const BreakScale& scale, uint8_t least) {
+    const uint16_t along =
+        seg.count > 1 ? (uint16_t)(65280u / (uint16_t)(seg.count - 1u)) : (uint16_t)65280u;
+    const uint32_t spacing =
+        ((uint32_t)along * (scale.left > scale.right ? scale.left : scale.right)) >> 16;
+    edge = spacing >= (uint32_t)255 ? (uint8_t)255
+                                    : (spacing < kSeamEdge ? kSeamEdge : (uint8_t)spacing);
+    reach = (uint16_t)(2u * edge) > least ? (uint16_t)(2u * edge) : (uint16_t)least;
+    edgeSlope = (uint16_t)(65280u / edge);
+    reachSlope = (uint16_t)(65280u / reach);
+  }
+};
 
 }  // namespace
 
@@ -302,23 +362,28 @@ void LightEngine::renderLoaded(Frame& f, const MemberState& s, const Segment& se
   // The first 8 % of capacity cross-fades from the resting glow into the load colour.
   const uint8_t mix = u >= 21 ? (uint8_t)255 : (uint8_t)(u * 12u);
 
-  // The member's animation clock: one band cycle takes about 2.5 s under a light load and
-  // 0.5 s at the limit. It also times the warning pulse, so it runs even with flow disabled.
+  // The member's animation clock: one band cycle takes about 3.3 s under a light load and
+  // 0.65 s at the limit. It also times the warning pulse, so it runs even with flow disabled.
   const uint16_t phase =
-      (uint16_t)(flowPhase_[m] + (uint16_t)(f.dtMs * (uint16_t)(26u + scale8(105, u))));
+      (uint16_t)(flowPhase_[m] + (uint16_t)(f.dtMs * (uint16_t)(20u + scale8(80, u))));
   flowPhase_[m] = phase;
   const uint8_t flow = (uint8_t)(phase >> 8);
 
   // Warning: pulse harder the further the member is into the band between "warn" and its
-  // limit. Critical: add crackling white sparkles.
+  // limit. Critical: add a few glints that come and go. They are kept sparse, slow (each
+  // holds for a third of a second) and well short of full white, and a member with only a
+  // handful of LEDs gets none (see glint()): on a short segment, or on a single plain LED,
+  // glints at random are simply the member flashing, for as long as somebody leans on it.
   uint8_t pulse = 255;
   uint8_t sparkle = 0;
   if (s.phase == kMemberWarning || s.phase == kMemberCritical) {
     const uint8_t depth = (uint8_t)(40u + scale8(130, bandPosition(u, f.warn8)));
-    // One pulse per pass of the flow bands: 1.5 per second at "warn", 2 at the limit.
+    // One pulse per pass of the flow bands: 1.16 per second at "warn", 1.53 at the limit.
+    // Slow on purpose: a snap, which is a flash of its own, comes right after the fastest
+    // pulsing, and the two together must stay within three flashes in a second.
     pulse = (uint8_t)(255u - depth + scale8(depth, sin8(flow)));
     if (s.phase == kMemberCritical) {
-      sparkle = (uint8_t)(18u + scale8(60, bandPosition(u, f.critical8)));
+      sparkle = (uint8_t)(5u + scale8(15, bandPosition(u, f.critical8)));  // 2 to 8 % of the LEDs
     }
   }
 
@@ -344,8 +409,10 @@ void LightEngine::renderLoaded(Frame& f, const MemberState& s, const Segment& se
     uint8_t r = scale8(base.r, v);
     uint8_t g = scale8(base.g, v);
     uint8_t b = scale8(base.b, v);
-    if (sparkle && hash8((uint16_t)(m * 251u + w.i), (uint16_t)(frame_ >> 1)) < sparkle) {
-      r = g = b = 255;
+    if (sparkle && glint(frame_, m, seg, w.i, kGlintHoldShift, sparkle)) {
+      r = qadd8(r, kGlintLift);
+      g = qadd8(g, kGlintLift);
+      b = qadd8(b, kGlintLift);
     }
     if (mix != 255) {
       r = lerp8(restR, r, mix);
@@ -365,38 +432,50 @@ void LightEngine::renderSnapped(Frame& f, const MemberState& s, const Segment& s
 
   const Rgb hot = s.failure == kFailBuckle ? palette_.compression[3] : palette_.tension[3];
   const BreakScale scale(s.breakAt);
+  const Seam seam(seg, scale, kRecoilEdge);
   const bool recoiling = age < (uint32_t)kSnapFlashMs + kSnapRecoilMs;
   uint8_t t = 255;     // progress of the recoil
-  uint8_t gap = 255;   // how far the dark gap has opened, in "distance from break" units
+  uint16_t gap = 0;    // how far the dark gap has opened, in "distance from break" units
   uint8_t fade = 0;    // remaining spark energy afterwards
+  uint8_t swell = 0;   // the glow at the break coming up
   if (recoiling) {
     t = progress8(age - kSnapFlashMs, kSnapRecoilMs);
-    gap = easeOut8(t);
+    // The gap opens from the break to past the joints, so that the last LED goes out too.
+    gap = (uint16_t)(((uint32_t)easeOut8(t) * (uint16_t)(255u + seam.edge) + 127u) / 255u);
   } else {
     fade = (uint8_t)(255u - progress8(age - kSnapFlashMs - kSnapRecoilMs, kSnapEmberMs));
+    swell = progress8(age - kSnapFlashMs - kSnapRecoilMs, kEmberRiseMs);
   }
 
   for (Walk w(seg); w.valid(); w.next()) {
     const uint8_t dn = scale.distance(w.pos());
-    const uint8_t noise = hash8((uint16_t)(m * 197u + w.i), (uint16_t)(frame_ >> 1));
     uint8_t r = 0, g = 0, b = 0;
 
     if (recoiling) {
-      if (dn >= gap) {
-        const uint8_t ahead = (uint8_t)(dn - gap);
-        if (ahead < 40) {
-          // Leading edge of the recoil: the snapped end whipping back, white-hot.
-          const uint8_t edge = (uint8_t)(255u - (uint8_t)(ahead * 6u));
-          r = lerp8(hot.r, 255, edge);
-          g = lerp8(hot.g, 255, edge);
-          b = lerp8(hot.b, 255, edge);
+      // How far this LED is ahead of the retreating end (negative: the end has passed it,
+      // and the LED fades out over one edge).
+      const int16_t ahead = (int16_t)((int16_t)dn - (int16_t)gap);
+      if (ahead > -(int16_t)seam.edge) {
+        // Still lit: the member's hot colour, dimming as it recoils, and white-hot at the
+        // end that whips back.
+        const uint8_t dim = (uint8_t)(255u - (t >> 1));
+        uint8_t white = 255;
+        uint8_t left = 255;
+        if (ahead >= (int16_t)seam.reach) {
+          white = 0;
+        } else if (ahead > 0) {
+          white = (uint8_t)(255u - (uint8_t)(((uint16_t)ahead * seam.reachSlope) >> 8));
         } else {
-          const uint8_t dim = (uint8_t)(255u - (t >> 1));
-          r = scale8(hot.r, dim);
-          g = scale8(hot.g, dim);
-          b = scale8(hot.b, dim);
+          left = (uint8_t)(((uint16_t)(ahead + (int16_t)seam.edge) * seam.edgeSlope) >> 8);
         }
-      } else if (noise > 228) {
+        if (config_.gamma) {
+          white = sqrt8(white);
+          left = sqrt8(left);
+        }
+        r = scale8(lerp8(scale8(hot.r, dim), 255, white), left);
+        g = scale8(lerp8(scale8(hot.g, dim), 255, white), left);
+        b = scale8(lerp8(scale8(hot.b, dim), 255, white), left);
+      } else if (glint(frame_, m, seg, w.i, kSparkHoldShift, 27)) {
         const uint8_t spark = (uint8_t)(255u - t);
         r = spark;
         g = scale8(spark, 170);
@@ -404,12 +483,16 @@ void LightEngine::renderSnapped(Frame& f, const MemberState& s, const Segment& s
       }
     } else if (dn < 36) {
       // Embers on both sides of the break keep marking the spot until the member heals.
+      const uint8_t noise =
+          hash8((uint16_t)(m * 197u + w.i), (uint16_t)(frame_ >> kSparkHoldShift));
       uint8_t v = qadd8(scale8(fade, 200), kSteadyEmber);
       v = scale8(v, (uint8_t)(160u + (noise >> 2)));
       v = scale8(v, (uint8_t)(255u - (uint8_t)(dn * 7u)));
+      v = scale8(v, swell);
       r = v;
       g = scale8(v, 50);
-    } else if (fade != 0 && noise > (uint8_t)(252u - (fade >> 5))) {
+    } else if (fade != 0 &&
+               glint(frame_, m, seg, w.i, kSparkHoldShift, (uint8_t)(3u + (fade >> 5)))) {
       r = fade;
       g = scale8(fade, 150);
       b = scale8(fade, 40);
@@ -420,32 +503,49 @@ void LightEngine::renderSnapped(Frame& f, const MemberState& s, const Segment& s
 
 void LightEngine::renderHealing(Frame& f, const MemberState& s, const Segment& seg,
                                 uint16_t healMs, uint8_t restLevel) {
-  const uint8_t t = progress8(f.nowMs - s.phaseSince, healMs);
-  const uint8_t front = ease8(t);  // weld seam: 0 = at the joints, 255 = has reached the break
+  // A weld seam: a band of heat that runs from both joints to the break, white at its head
+  // and cooling to the resting glow behind, and that cools where the two halves meet.
+  //
+  // Nothing here switches on or off between two frames. The head of the seam is at least
+  // one LED spacing wide and the glow behind it at least two, and heat is turned into
+  // brightness through the inverse of the gamma curve, so that while the seam moves from
+  // one LED to the next the member as a whole gives the same light (see kSeamEdge).
   const BreakScale scale(s.breakAt);
+  const Seam seam(seg, scale, kSeamTail);
+
+  // The head starts one edge short of the joints, reaches the break, and the clock then runs
+  // on until the last of the glow has cooled: the animation ends exactly at the resting look.
+  const uint8_t t = progress8(f.nowMs - s.phaseSince, healMs);
+  const uint16_t travel = (uint16_t)((uint16_t)seam.edge + 255u + seam.reach);
+  const uint16_t clock = (uint16_t)(((uint32_t)ease8(t) * travel + 127u) / 255u);
 
   const uint8_t restR = scale8(palette_.rest.r, restLevel);
   const uint8_t restG = scale8(palette_.rest.g, restLevel);
   const uint8_t restB = scale8(palette_.rest.b, restLevel);
-  // A soft glow over the whole member as the seam closes.
-  const uint8_t closing = t > 215 ? (uint8_t)((uint8_t)(255u - t) * 3u) : (uint8_t)0;
 
   for (Walk w(seg); w.valid(); w.next()) {
     const uint8_t fromJoint = (uint8_t)(255u - scale.distance(w.pos()));
+    // How far the head of the seam is past this LED (negative: still on its way).
+    const int16_t past = (int16_t)((int16_t)clock - (int16_t)seam.edge - (int16_t)fromJoint);
     uint8_t r = 0, g = 0, b = 0;
-    if (fromJoint <= front) {
-      const uint8_t behind = (uint8_t)(front - fromJoint);
-      // 255 right at the seam, cooling to the resting glow behind it.
-      const uint8_t heat = behind >= 127 ? (uint8_t)0 : (uint8_t)(255u - (uint8_t)(behind << 1));
-      r = lerp8(restR, palette_.heal.r, heat);
-      g = lerp8(restG, palette_.heal.g, heat);
-      b = lerp8(restB, palette_.heal.b, heat);
-      if (behind < 10) r = g = b = 255;
-    }
-    if (closing) {
-      r = qadd8(r, scale8(palette_.heal.r, closing));
-      g = qadd8(g, scale8(palette_.heal.g, closing));
-      b = qadd8(b, scale8(palette_.heal.b, closing));
+    if (past > -(int16_t)seam.edge) {
+      uint8_t heat = 0;
+      if (past < 0) {
+        heat = (uint8_t)(((uint16_t)(past + (int16_t)seam.edge) * seam.edgeSlope) >> 8);
+      } else if ((uint16_t)past < seam.reach) {
+        heat = (uint8_t)(255u - (uint8_t)(((uint16_t)past * seam.reachSlope) >> 8));
+      }
+      if (config_.gamma) heat = sqrt8(heat);
+      // The head arrives out of the dark; behind it the member cools to its resting glow.
+      r = lerp8(past < 0 ? (uint8_t)0 : restR, palette_.heal.r, heat);
+      g = lerp8(past < 0 ? (uint8_t)0 : restG, palette_.heal.g, heat);
+      b = lerp8(past < 0 ? (uint8_t)0 : restB, palette_.heal.b, heat);
+      if (heat > 200) {
+        const uint8_t white = (uint8_t)((uint8_t)(heat - 200u) * 4u);
+        r = lerp8(r, 255, white);
+        g = lerp8(g, 255, white);
+        b = lerp8(b, 255, white);
+      }
     }
     put(f, w.index(), r, g, b);
   }
@@ -462,25 +562,32 @@ void LightEngine::renderCollapse(Frame& f, const MemberState& s, const Segment& 
     return;
   }
 
-  // Darkness spreads outward from the member that brought the structure down.
+  // Darkness spreads outward from the member that brought the structure down. Until it
+  // arrives a member glows a steady, slowly breathing red: no flicker here, the two white
+  // flashes above are all the flashing a collapse gets.
   const uint8_t distance =
       s.place >= originPlace ? (uint8_t)(s.place - originPlace) : (uint8_t)(originPlace - s.place);
   const uint32_t offAt = (uint32_t)kCollapseStrobeMs + (uint32_t)distance * kCollapseWaveMs;
+  const uint8_t glow = (uint8_t)(150u + (sin8((uint8_t)((uint8_t)(f.nowMs >> 4) + s.place)) >> 4));
   if (ageMs < offAt) {
-    const uint8_t v = (uint8_t)(110u + (hash8(m, frame_) >> 1));
+    fill(f, seg, glow, (uint8_t)(glow >> 3), 0);
+    return;
+  }
+  if (ageMs < offAt + kCollapseFadeMs) {
+    // The member goes out: a quick fade, not a last flash.
+    const uint8_t left = (uint8_t)(255u - progress8(ageMs - offAt, kCollapseFadeMs));
+    const uint8_t v = scale8(glow, left);
     fill(f, seg, v, (uint8_t)(v >> 3), 0);
     return;
   }
-  if (ageMs < offAt + kCollapseFlashMs) {
-    fill(f, seg, 255, 255, 255);
-    return;
-  }
 
-  const uint8_t fade = (uint8_t)(255u - progress8(ageMs - offAt - kCollapseFlashMs, kCollapseSparkMs));
+  // Afterwards: a few sparks that die away, over a dim red "system down" glow. On a member
+  // with only a few LEDs a spark would be the whole member blinking; glint() gives those none.
+  const uint8_t fade =
+      (uint8_t)(255u - progress8(ageMs - offAt - kCollapseFadeMs, kCollapseSparkMs));
   const uint8_t breath = (uint8_t)(4u + (sin8((uint8_t)(f.nowMs >> 5)) >> 4));
   for (Walk w(seg); w.valid(); w.next()) {
-    const uint8_t noise = hash8((uint16_t)(m * 89u + w.i), (uint16_t)(frame_ >> 1));
-    if (fade != 0 && noise > (uint8_t)(255u - (fade >> 3))) {
+    if (fade != 0 && glint(frame_, m, seg, w.i, kGlintHoldShift, (uint8_t)(fade >> 4))) {
       put(f, w.index(), fade, scale8(fade, 150), scale8(fade, 40));
     } else {
       put(f, w.index(), breath, 0, 0);

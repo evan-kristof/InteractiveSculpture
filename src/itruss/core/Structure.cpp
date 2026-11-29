@@ -29,6 +29,9 @@ bool elapsed(uint32_t nowMs, uint32_t sinceMs, uint32_t durationMs) {
   return (uint32_t)(nowMs - sinceMs) >= durationMs;  // wrap-safe
 }
 
+/// A force the rest of the code can work with: not NaN, not infinite, not absurd.
+bool usable(float value) { return value == value && absf(value) < kNoLimit * 0.5f; }
+
 }  // namespace
 
 Behavior::Behavior()
@@ -58,7 +61,8 @@ Structure::Structure(const StructureStorage& storage)
       lastUpdate_(0),
       stateSince_(0),
       quietSince_(0),
-      holdOffUntil_(0),
+      holdOffSince_(0),
+      holdOffMs_(0),
       peakUtilization_(0.0f),
       inputLevel_(0.0f),
       quietForce_(kFallbackQuietForce),
@@ -75,7 +79,9 @@ Structure::Structure(const StructureStorage& storage)
       injected_(false),
       sensorsDirty_(false),
       estimatorOk_(false),
-      alarmRequested_(false),
+      holdOff_(false),
+      userAlarm_(false),
+      sensorAlarm_(false),
       alarm_(false),
       resolvePending_(false),
       quiet_(true),
@@ -130,6 +136,18 @@ void Structure::emit(uint8_t type, uint8_t index, uint8_t value, uint32_t nowMs)
 }
 
 void Structure::enterState(uint8_t state, uint32_t nowMs) {
+  if (state_ == kStateHealing && state != kStateHealing) {
+    // However a heal ends - by running its course or by a sensor fault cutting in - no
+    // member may be left half-welded: nothing else would ever take it out of that phase,
+    // and a member in it neither warns nor snaps.
+    for (uint8_t m = 0; m < memberCount_; ++m) {
+      MemberState& s = storage_.memberStates[m];
+      if (s.phase == kMemberHealing) {
+        s.phase = kMemberOk;
+        s.phaseSince = nowMs;
+      }
+    }
+  }
   state_ = state;
   stateSince_ = nowMs;
 }
@@ -209,7 +227,7 @@ void Structure::resetRuntime(uint32_t nowMs) {
   alarm_ = false;
   quiet_ = true;
   quietSince_ = nowMs;
-  holdOffUntil_ = nowMs;
+  holdOff_ = false;
   hasUpdated_ = false;
   peakUtilization_ = 0.0f;
   inputLevel_ = 0.0f;
@@ -226,12 +244,14 @@ ConfigError Structure::begin(uint32_t nowMs) {
   started_ = false;
   estimatorOk_ = false;
   memberCount_ = model_.memberCount();
+  // A joint, member or load point that did not fit is a sizing mistake, whatever is left.
+  if (model_.overflowed()) return (ConfigError)(error_ = kConfigNoMemory);
   if (memberCount_ == 0) return (ConfigError)(error_ = kConfigEmpty);
 
   for (uint8_t i = 0; i < sensorCount_; ++i) {
     const SensorDef& def = storage_.sensors[i];
     const uint8_t limit = def.kind == kSensorLoad ? model_.loadCount() : memberCount_;
-    if (def.index >= limit) return (ConfigError)(error_ = kConfigUnobservable);
+    if (def.index >= limit) return (ConfigError)(error_ = kConfigBadSensor);
   }
 
   // Fewer than three restraints can never hold a planar structure still.
@@ -239,6 +259,7 @@ ConfigError Structure::begin(uint32_t nowMs) {
 
   const SolveStatus solved = solver_.solve(model_, nullptr);
   if (solved == kSolveNoWorkspace) return (ConfigError)(error_ = kConfigNoMemory);
+  if (solved == kSolveEmpty) return (ConfigError)(error_ = kConfigEmpty);
   if (solved != kSolveOk) return (ConfigError)(error_ = kConfigUnstable);
 
   if (sensorCount_ > 0) {
@@ -285,12 +306,17 @@ bool Structure::setDirectCapacity(uint8_t member, float tension, float compressi
   if (!(tension > 0.0f) || !(compression > 0.0f)) return false;
   storage_.members[member].tensionCapacity = tension;
   storage_.members[member].compressionCapacity = compression;
-  if (started_ && !(behavior_.quietForce > 0.0f)) quietForce_ = autoQuietForce();
+  capacitiesChanged();
   return true;
+}
+
+void Structure::capacitiesChanged() {
+  if (started_ && !(behavior_.quietForce > 0.0f)) quietForce_ = autoQuietForce();
 }
 
 void Structure::setSensor(uint8_t sensor, float force, bool valid) {
   if (sensor >= sensorCount_) return;
+  if (!usable(force)) valid = false;  // one NaN must not get into the smoothed forces
   storage_.sensorValues[sensor] = valid ? force : 0.0f;
   const bool wasValid = !bitsetTest(storage_.sensorInvalidBits, sensor);
   if (wasValid == valid) return;
@@ -302,13 +328,17 @@ void Structure::setSensor(uint8_t sensor, float force, bool valid) {
 
 void Structure::injectLoads(const float* loads) {
   if (direct_) return;
-  for (uint8_t k = 0; k < model_.loadCount(); ++k) storage_.loads[k] = loads[k];
+  for (uint8_t k = 0; k < model_.loadCount(); ++k) {
+    storage_.loads[k] = usable(loads[k]) ? loads[k] : 0.0f;
+  }
   injected_ = true;
 }
 
 void Structure::injectMemberForces(const float* forces) {
   if (!direct_) return;
-  for (uint8_t m = 0; m < memberCount_; ++m) storage_.memberTargets[m] = forces[m];
+  for (uint8_t m = 0; m < memberCount_; ++m) {
+    storage_.memberTargets[m] = usable(forces[m]) ? forces[m] : 0.0f;
+  }
   injected_ = true;
 }
 
@@ -333,7 +363,12 @@ void Structure::modelRefresh(Structure& self, uint32_t nowMs) {
     self.enterState(kStateFault, nowMs);
     self.emit(kEventFault, 0, 0, nowMs);
   } else if (self.state_ == kStateFault) {
-    self.enterState(kStateRest, nowMs);
+    // Back to where the fault cut in. Members that were broken are still broken: a wreck
+    // goes back on show as a wreck (and heals from there once people let go), a damaged
+    // but standing structure carries on, and only a whole one goes to rest.
+    uint8_t next = kStateRest;
+    if (self.brokenCount_ > 0) next = self.solver_.ok() ? kStateActive : kStateCollapsed;
+    self.enterState(next, nowMs);
     self.quiet_ = true;
     self.quietSince_ = nowMs;
     self.emit(kEventFaultCleared, 0, 0, nowMs);
@@ -403,7 +438,7 @@ void Structure::doSnap(uint8_t m, uint8_t failure, uint32_t nowMs) {
 
 bool Structure::snapMember(uint8_t member, uint8_t failure, uint32_t nowMs) {
   if (!started_ || member >= memberCount_) return false;
-  if (state_ == kStateCollapsed || state_ == kStateHealing) return false;
+  if (state_ == kStateCollapsed || state_ == kStateHealing || state_ == kStateFault) return false;
   if (storage_.memberStates[member].phase == kMemberSnapped) return false;
   doSnap(member, failure == kFailBuckle ? kFailBuckle : kFailRupture, nowMs);
   return true;
@@ -425,21 +460,53 @@ void Structure::startHeal(uint32_t nowMs) {
   brokenCount_ = 0;
   resolvePending_ = false;
   if (resolveHook_ != nullptr) resolveHook_(*this);
-  holdOffUntil_ = nowMs + behavior_.healAnimMs + kPostHealHoldOffMs;
+  // No snapping while the weld is still glowing, and for a moment after. Kept as a flag
+  // and a duration: an absolute "until" time would misfire once the clock has run 2^31 ms
+  // past it.
+  holdOff_ = true;
+  holdOffSince_ = nowMs;
+  holdOffMs_ = (uint32_t)behavior_.healAnimMs + kPostHealHoldOffMs;
   enterState(kStateHealing, nowMs);
   emit(kEventHealStart, 0, wasCollapsed ? 1 : 0, nowMs);
 }
 
+/// Mend without the show: used while a sensor fault has the stage.
+void Structure::mend(uint32_t nowMs) {
+  for (uint8_t m = 0; m < memberCount_; ++m) {
+    MemberState& s = storage_.memberStates[m];
+    if (s.phase == kMemberSnapped || s.phase == kMemberHealing) {
+      s.phase = kMemberOk;
+      s.phaseSince = nowMs;
+      s.overMs = 0;
+    }
+  }
+  for (uint8_t i = 0; i < (uint8_t)((storage_.maxMembers + 7u) / 8u); ++i) {
+    storage_.brokenBits[i] = 0;
+  }
+  brokenCount_ = 0;
+  resolvePending_ = false;
+  if (resolveHook_ != nullptr) resolveHook_(*this);
+}
+
 void Structure::heal(uint32_t nowMs) {
   if (!started_) return;
-  if (brokenCount_ > 0 || state_ == kStateCollapsed) startHeal(nowMs);
+  if (brokenCount_ == 0 && state_ != kStateCollapsed) return;
+  if (state_ == kStateFault) {
+    mend(nowMs);  // whole again, but still blind: the fault stays on show
+    return;
+  }
+  startHeal(nowMs);
 }
 
 void Structure::stepMember(uint8_t m, uint16_t dtMs, float alpha, uint32_t nowMs) {
   MemberState& s = storage_.memberStates[m];
 
   // First-order smoothing bridges the gap between 10 Hz load cells and 50 Hz light frames.
-  s.force += (storage_.memberTargets[m] - s.force) * alpha;
+  // The filter feeds on its own output, so a value that is not a number would never leave it.
+  float target = storage_.memberTargets[m];
+  if (!usable(target)) target = 0.0f;
+  if (!usable(s.force)) s.force = target;
+  s.force += (target - s.force) * alpha;
 
   if (s.phase == kMemberSnapped) {
     s.utilization = 0.0f;
@@ -473,7 +540,7 @@ void Structure::stepMember(uint8_t m, uint16_t dtMs, float alpha, uint32_t nowMs
   }
 
   const bool canSnap = behavior_.snapEnabled && state_ != kStateHealing &&
-                       state_ != kStateCollapsed && (int32_t)(nowMs - holdOffUntil_) >= 0;
+                       state_ != kStateCollapsed && !holdOff_;
   if (!canSnap) {
     s.overMs = 0;
     return;
@@ -506,8 +573,9 @@ void Structure::update(uint32_t nowMs) {
   }
   computeTargets();
 
-  if (alarmRequested_ != alarm_) {
-    alarm_ = alarmRequested_;
+  const bool alarmWanted = userAlarm_ || sensorAlarm_;
+  if (alarmWanted != alarm_) {
+    alarm_ = alarmWanted;
     emit(alarm_ ? kEventAlarm : kEventAlarmCleared, 0, 0, nowMs);
   }
 
@@ -518,6 +586,8 @@ void Structure::update(uint32_t nowMs) {
     quiet_ = true;
     quietSince_ = nowMs;
   }
+
+  if (holdOff_ && elapsed(nowMs, holdOffSince_, holdOffMs_)) holdOff_ = false;
 
   const float alpha =
       behavior_.smoothingMs == 0 ? 1.0f : (float)dtMs / (float)(behavior_.smoothingMs + dtMs);
@@ -545,12 +615,19 @@ void Structure::update(uint32_t nowMs) {
       if (touched) {
         enterState(kStateActive, nowMs);
         emit(kEventTouch, 0, 0, nowMs);
+      } else if (brokenCount_ > 0) {
+        // A member broken by hand (snapMember(), the console's "break") while nobody is
+        // pushing: wake up without the chime, so that it gets its heal like any other.
+        enterState(kStateActive, nowMs);
       }
       break;
 
     case kStateActive:
       if (brokenCount_ > 0) {
-        if (behavior_.autoHeal && quiet_ && elapsed(nowMs, quietSince_, behavior_.healDelayMs)) {
+        // Quiet for long enough, and the last break has had its show: a member broken by
+        // hand on a sculpture that was already quiet would otherwise be welded at once.
+        if (behavior_.autoHeal && quiet_ && elapsed(nowMs, quietSince_, behavior_.healDelayMs) &&
+            elapsed(nowMs, storage_.memberStates[lastSnapped_].phaseSince, behavior_.healDelayMs)) {
           startHeal(nowMs);
         }
       } else if (quiet_ && elapsed(nowMs, quietSince_, behavior_.restTimeoutMs)) {
@@ -568,14 +645,7 @@ void Structure::update(uint32_t nowMs) {
 
     case kStateHealing:
       if (elapsed(nowMs, stateSince_, behavior_.healAnimMs)) {
-        for (uint8_t m = 0; m < memberCount_; ++m) {
-          MemberState& s = storage_.memberStates[m];
-          if (s.phase == kMemberHealing) {
-            s.phase = kMemberOk;
-            s.phaseSince = nowMs;
-          }
-        }
-        enterState(touched ? kStateActive : kStateRest, nowMs);
+        enterState(touched ? kStateActive : kStateRest, nowMs);  // takes the members out of Healing
         emit(kEventHealed, 0, 0, nowMs);
       }
       break;

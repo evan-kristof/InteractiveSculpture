@@ -19,15 +19,22 @@
  *   1. Pins 30-38 of a Mega have no hardware PWM. analogWrite() on them, as the 2021
  *      sketch did, can only switch an LED fully on or off (and only above half scale), so
  *      the "brightness follows force" feature never worked on this hardware. This sketch
- *      dims those pins in software instead. For perfectly smooth dimming move the LEDs to
- *      pins 44-46 / 2-13, or better, replace them with an addressable strip and use the
+ *      dims those pins in software instead. Hardware PWM would need other pins, and with
+ *      this wiring only 44 and 45 are free (2-13 carry the LCD and the amplifiers, 46 the
+ *      buzzer): better to replace the LEDs with an addressable strip and use the
  *      ClassicTriangle example.
  *   2. The 2021 sketch drove one shared pair of LEDs from all cells; the per-member pins
  *      of config.h were defined but never used. Here every member has its own LEDs.
  *
  * The button: short press = tare, long press = calibrate all cells against the known weight
  * hanging from the apex (kKnownWeight below), like the 2021 calibration routine but with
- * the correct force and sign for each member.
+ * the correct force and sign for each member. The LEDs answer: green = stored, red = at
+ * least one cell did not see the weight and nothing was stored.
+ *
+ * This sketch models the triangle as standing on a pin at one end and a roller at the other
+ * (free to spread), and fits the three readings to that. If your sculpture is held
+ * differently, run ClassicTriangle's direct mode on these pins instead: every member then
+ * simply shows what its own cell reads.
  */
 #include <InteractiveTruss.h>
 #include <LiquidCrystal.h>
@@ -58,7 +65,7 @@ ArduinoHal hal;
 LoadCellArray<kMembers> cells(hal, kHxClock, kHxData);  // one clock pin per amplifier
 
 DiscreteLeds<kMembers> leds(kLeds);
-BuzzerAudio buzzer(kBuzzerPin);
+Buzzer<kBuzzerPin> buzzer;
 PushButton button(kButtonPin, false);  // pressed = HIGH
 
 LiquidCrystal lcd(2, 3, 4, 5, 6, 7);
@@ -100,12 +107,23 @@ Console console(serialPort, consoleTargets());
  * weight on the apex puts into each member, so use that.
  */
 void calibrateAgainstKnownWeight(uint32_t now) {
+  bool allDone = true;
   for (uint8_t cell = 0; cell < kMembers; ++cell) {
     const uint8_t member = sculpture.structure().sensor(cell).index;
     const float expected = kKnownWeight * sculpture.structure().solver().influence(member, 0);
-    cells.calibrate(cell, expected, now);
+    if (!cells.calibrate(cell, expected, now)) {
+      allDone = false;  // not answering, or reading too close to zero: is the weight on?
+      Serial.print(F("cell "));
+      Serial.print(cell + 1);
+      Serial.println(F(" not calibrated: hang the known weight from the apex first"));
+    }
   }
-  settings.save(settingsTargets());
+  // Keep the result only if it is complete, and say which it was: green or red.
+  if (allDone && settings.save(settingsTargets())) {
+    sculpture.lights().flash(0, 255, 0, 600, now);
+  } else {
+    sculpture.lights().flash(255, 0, 0, 600, now);
+  }
 }
 
 void setup() {
@@ -117,9 +135,14 @@ void setup() {
 
   presets::equilateralTriangle(sculpture.truss(), 0.5f);
   sculpture.truss().setCapacityAll(kTensionLimit, kBucklingLimit);
+  // Three cells for two unknowns (the push on the apex, down and sideways), so there is one
+  // to spare - but not any one. The tie and the right rafter meet at the roller, where no
+  // load acts, and so tell the solver the same thing: either of those two may fail and the
+  // sculpture carries on. The left rafter's cell is the one that has to work; without it the
+  // sculpture shows a sensor fault rather than a guess.
   sculpture.addMemberSensor(0);  // cell 1 in the tie
   sculpture.addMemberSensor(1);  // cell 2 in the right rafter
-  sculpture.addMemberSensor(2);  // cell 3 in the left rafter (unplugged? it is inferred)
+  sculpture.addMemberSensor(2);  // cell 3 in the left rafter
 
   cells.begin(millis());
   cells.setCalibrationAll(kCountsPerPound);

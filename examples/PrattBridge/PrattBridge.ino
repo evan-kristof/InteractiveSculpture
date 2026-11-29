@@ -36,7 +36,8 @@
 #endif
 
 // Recorded sound effects from a DFPlayer Mini instead of the buzzer. Connect the module's RX
-// (through 1 kOhm) to the TX pin of DFPLAYER_PORT and copy extras/sounds/sdcard to the card.
+// (through 1 kOhm) to the TX pin of DFPLAYER_PORT (on the ESP32 family: ITRUSS_PIN_DF_TX)
+// and copy the folder extras/sounds/sdcard/mp3 to the root of the card.
 #ifndef USE_DFPLAYER
 #define USE_DFPLAYER 0
 #endif
@@ -53,6 +54,7 @@ const uint8_t kMembers = 23;
 const uint8_t kCells = 5;
 const uint8_t kPixelsPerMember = 10;
 const uint8_t kHxData[] = ITRUSS_PIN_HX_DATA;
+ITRUSS_REQUIRE_HX_PINS(kHxData, kCells);
 
 // ---- calibration and limits (pounds) -------------------------------------------------------
 const float kCountsPerPound = 19470.0f;  // S-type cell of the 2021 build; see docs/CALIBRATION.md
@@ -74,7 +76,7 @@ PushButton button(ITRUSS_PIN_BUTTON);
 StreamPort dfPort(DFPLAYER_PORT);
 DfPlayer audio(dfPort);
 #else
-BuzzerAudio audio(ITRUSS_PIN_BUZZER);
+Buzzer<ITRUSS_PIN_BUZZER> audio;
 #endif
 
 Sculpture<kJoints, kMembers, kCells, kCells> sculpture;
@@ -111,7 +113,11 @@ void setup() {
   button.begin();
   storage.begin();
 #if USE_DFPLAYER
+#if defined(ARDUINO_ARCH_ESP32)
+  DFPLAYER_PORT.begin(9600, SERIAL_8N1, ITRUSS_PIN_DF_RX, ITRUSS_PIN_DF_TX);
+#else
   DFPLAYER_PORT.begin(9600);
+#endif
   audio.begin(24, millis());  // volume 0..30
 #endif
 

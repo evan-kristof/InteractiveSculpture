@@ -73,6 +73,21 @@ inline uint8_t gamma8(uint8_t v) {
   return (uint8_t)(((uint16_t)((uint16_t)v * (uint16_t)v) + 255u) >> 8);
 }
 
+/**
+ * The inverse of gamma8(): the level to ask for so that an LED gives `light` of 255 of its
+ * full light. Used where light moves from one LED to the next, so that what one LED loses
+ * the next one gains and the total stays put.
+ */
+inline uint8_t sqrt8(uint8_t light) {
+  const uint16_t target = (uint16_t)((uint16_t)light * 255u);  // at most 255 squared
+  uint8_t root = 0;
+  for (uint8_t bit = 0x80; bit != 0; bit = (uint8_t)(bit >> 1)) {
+    const uint8_t trial = (uint8_t)(root | bit);
+    if ((uint16_t)((uint16_t)trial * (uint16_t)trial) <= target) root = trial;
+  }
+  return root;
+}
+
 /** Clamp a 0..1 float to 0..255. */
 inline uint8_t unitToU8(float unit) {
   if (!(unit > 0.0f)) return 0;  // also catches NaN

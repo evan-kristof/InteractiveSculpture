@@ -21,11 +21,12 @@ using namespace itruss;
 const uint16_t kPixels = 36;  // number of LEDs on the strip
 const uint8_t kCells = 3;     // number of HX711 amplifiers
 const uint8_t kHxData[] = ITRUSS_PIN_HX_DATA;
+ITRUSS_REQUIRE_HX_PINS(kHxData, kCells);
 
 ArduinoHal hal;
 LoadCellArray<kCells> cells(hal, ITRUSS_PIN_HX_CLOCK, kHxData);
 Adafruit_NeoPixel strip(kPixels, ITRUSS_PIN_PIXELS, NEO_GRB + NEO_KHZ800);
-BuzzerAudio buzzer(ITRUSS_PIN_BUZZER);
+Buzzer<ITRUSS_PIN_BUZZER> buzzer;
 PushButton button(ITRUSS_PIN_BUTTON);
 
 void fillStrip(uint8_t r, uint8_t g, uint8_t b) {
@@ -95,6 +96,7 @@ void testCells() {
 
   const uint32_t start = millis();
   while (millis() - start < 5000) {
+    yield();  // an ESP8266 resets itself if loop() keeps it busy for seconds
     cells.bank().poll(millis());
     for (uint8_t i = 0; i < kCells; ++i) {
       if (!cells.bank().takeFresh(i)) continue;
@@ -135,6 +137,7 @@ void testButton() {
   const uint32_t start = millis();
   bool seen = false;
   while (millis() - start < 5000) {
+    yield();
     const PushButton::Press press = button.update(millis());
     if (press == PushButton::kShort) Serial.println(F("      short press"));
     if (press == PushButton::kLong) Serial.println(F("      long press"));

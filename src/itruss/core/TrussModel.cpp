@@ -18,16 +18,21 @@ TrussModel::TrussModel(Joint* joints, uint8_t maxJoints, Member* members, uint8_
       maxLoads_(maxLoads),
       jointCount_(0),
       memberCount_(0),
-      loadCount_(0) {}
+      loadCount_(0),
+      overflowed_(false) {}
 
 void TrussModel::clear() {
   jointCount_ = 0;
   memberCount_ = 0;
   loadCount_ = 0;
+  overflowed_ = false;
 }
 
 uint8_t TrussModel::addJoint(float x, float y) {
-  if (jointCount_ >= maxJoints_) return kNone;
+  if (jointCount_ >= maxJoints_) {
+    overflowed_ = true;
+    return kNone;
+  }
   Joint& j = joints_[jointCount_];
   j.x = x;
   j.y = y;
@@ -36,7 +41,10 @@ uint8_t TrussModel::addJoint(float x, float y) {
 }
 
 uint8_t TrussModel::addMember(uint8_t a, uint8_t b, float rigidity) {
-  if (memberCount_ >= maxMembers_) return kNone;
+  if (memberCount_ >= maxMembers_) {
+    overflowed_ = true;
+    return kNone;
+  }
   if (a >= jointCount_ || b >= jointCount_ || a == b) return kNone;
   if (!(rigidity > 0.0f)) return kNone;
   Member& m = members_[memberCount_];
@@ -49,7 +57,11 @@ uint8_t TrussModel::addMember(uint8_t a, uint8_t b, float rigidity) {
 }
 
 uint8_t TrussModel::addLoad(uint8_t joint, float dx, float dy) {
-  if (loadCount_ >= maxLoads_ || joint >= jointCount_) return kNone;
+  if (loadCount_ >= maxLoads_) {
+    overflowed_ = true;
+    return kNone;
+  }
+  if (joint >= jointCount_) return kNone;
   const float length = sqrtf(dx * dx + dy * dy);
   if (!(length > 0.0f)) return kNone;
   LoadPoint& l = loads_[loadCount_];

@@ -3,6 +3,7 @@
  * @brief The failure state machine: warning, snap, redistribution, collapse, heal.
  * SPDX-License-Identifier: MIT
  */
+#include <limits>
 #include <vector>
 
 #include "InteractiveTruss.h"
@@ -330,6 +331,32 @@ TEST(structure_break_on_command) {
   CHECK(!b.st().snapMember(0, kFailRupture, 100));  // nothing left to break
 }
 
+TEST(structure_a_member_broken_by_hand_gets_its_show_and_its_heal) {
+  // The console's "break" on a sculpture nobody is touching. It used to stay broken until
+  // somebody came and pushed: at rest nothing looked at the broken members.
+  Bridge b;
+  hold(b.sculpture, 0, 20000, {0, 0, 0, 0, 0});
+  CHECK_EQ(b.st().state(), kStateRest);
+  b.log.events.clear();
+  CHECK(b.st().snapMember(18, kFailRupture, 20000));
+  hold(b.sculpture, 20010, 20100, {0, 0, 0, 0, 0});
+  CHECK_EQ(b.st().state(), kStateActive);
+  CHECK_EQ(b.log.count(kEventTouch), 0);  // nobody touched it: no chime
+
+  // It was quiet long before the break, but the heal still waits its full delay after it,
+  // so that the snap is seen.
+  hold(b.sculpture, 20110, 20000 + b.sculpture.behavior().healDelayMs - 20, {0, 0, 0, 0, 0});
+  CHECK_EQ(b.st().state(), kStateActive);
+  CHECK_EQ(b.st().member(18).phase, kMemberSnapped);
+  hold(b.sculpture, 20000 + b.sculpture.behavior().healDelayMs - 10,
+       20000 + b.sculpture.behavior().healDelayMs + 50, {0, 0, 0, 0, 0});
+  CHECK_EQ(b.st().state(), kStateHealing);
+  hold(b.sculpture, 20000 + b.sculpture.behavior().healDelayMs + 60, 26000, {0, 0, 0, 0, 0});
+  CHECK_EQ(b.st().state(), kStateRest);
+  CHECK_EQ(b.st().brokenCount(), 0);
+  CHECK_EQ(b.log.count(kEventHealed), 1);
+}
+
 TEST(structure_smoothing_follows_with_the_configured_time_constant) {
   Triangle t;
   t.sculpture.behavior().smoothingMs = 100;
@@ -368,6 +395,210 @@ TEST(structure_survives_the_millis_rollover) {
 }
 
 // ---- direct mode ---------------------------------------------------------------------------
+
+namespace {
+
+/// The triangle read by two hanger cells (push down, push sideways): lose either one and the
+/// loads can no longer be determined, which is how a sensor fault is provoked below.
+struct Sensed {
+  Sculpture<3, 3, 2, 2> sculpture;
+  fakes::EventLog log;
+  uint32_t now = 0;
+
+  Sensed() {
+    presets::equilateralTriangle(sculpture.truss(), 0.5f);
+    sculpture.truss().setCapacityAll(20.0f, 10.0f);
+    sculpture.behavior().smoothingMs = 0;
+    sculpture.addLoadSensor(0);
+    sculpture.addLoadSensor(1);
+    sculpture.begin(0);
+    sculpture.structure().addListener(&log);
+  }
+  Structure& st() { return sculpture.structure(); }
+  /// Run for `ms` with `down` lb on the apex; cell 0 answers only if `cellOk`.
+  void run(uint32_t ms, float down, bool cellOk = true) {
+    for (const uint32_t end = now + ms; now < end; now += 10) {
+      st().setSensor(0, down, cellOk);
+      st().setSensor(1, 0.0f, true);
+      sculpture.update(now);
+    }
+  }
+  void runUntil(uint8_t state, float down) {
+    for (int guard = 0; guard < 2000 && st().state() != state; ++guard) run(10, down);
+  }
+  bool anyMemberIn(uint8_t phase) {
+    for (uint8_t m = 0; m < 3; ++m) if (st().member(m).phase == phase) return true;
+    return false;
+  }
+};
+
+}  // namespace
+
+TEST(structure_a_sensor_fault_during_a_heal_does_not_strand_the_members) {
+  Sensed s;
+  s.run(500, 60.0f);  // far too much: down it goes
+  CHECK_EQ(s.st().state(), kStateCollapsed);
+  s.runUntil(kStateHealing, 0.0f);
+  CHECK_EQ(s.st().state(), kStateHealing);
+  CHECK(s.anyMemberIn(kMemberHealing));
+
+  s.run(200, 0.0f, false);  // a cell drops out in the middle of the weld
+  CHECK_EQ(s.st().state(), kStateFault);
+  CHECK(!s.anyMemberIn(kMemberHealing));  // they used to stay in this phase for good ...
+
+  s.run(200, 0.0f, true);
+  CHECK_EQ(s.st().state(), kStateRest);
+  s.run(1000, Triangle::loadFor(0.8f));
+  CHECK_EQ(s.st().state(), kStateActive);
+  CHECK(s.anyMemberIn(kMemberWarning));   // ... in which a member neither warns ...
+  s.run(1000, 60.0f);
+  CHECK(s.st().brokenCount() > 0);        // ... nor snaps
+}
+
+TEST(structure_a_sensor_fault_does_not_tidy_a_wreck_away) {
+  Sensed s;
+  s.run(500, 60.0f);
+  CHECK_EQ(s.st().state(), kStateCollapsed);
+  const uint8_t broken = s.st().brokenCount();
+  CHECK(broken > 0);
+
+  // The pull that brought it down also knocked a cell out for a moment.
+  s.run(300, 0.0f, false);
+  CHECK_EQ(s.st().state(), kStateFault);
+  s.run(50, 0.0f, true);
+  // It used to come back as "rest" with the members still broken, and stay like that.
+  CHECK_EQ(s.st().state(), kStateCollapsed);
+  CHECK_EQ(s.st().brokenCount(), broken);
+  CHECK_EQ(s.log.count(kEventFaultCleared), 1);
+
+  // And from there it heals as any wreck does.
+  s.run(8000, 0.0f);
+  CHECK_EQ(s.st().state(), kStateRest);
+  CHECK_EQ(s.st().brokenCount(), 0);
+}
+
+TEST(structure_commands_during_a_sensor_fault_do_not_hide_it) {
+  Sensed s;
+  s.run(500, 60.0f);
+  CHECK_EQ(s.st().state(), kStateCollapsed);
+  s.run(300, 0.0f, false);
+  CHECK_EQ(s.st().state(), kStateFault);
+
+  // Somebody presses "heal" to make the amber blinking go away. The members are mended,
+  // but the sculpture is still blind and must go on saying so.
+  s.st().heal(s.now);
+  s.run(4000, 0.0f, false);
+  CHECK_EQ(s.st().state(), kStateFault);
+  CHECK_EQ(s.st().brokenCount(), 0);
+  CHECK(!s.anyMemberIn(kMemberSnapped) && !s.anyMemberIn(kMemberHealing));
+
+  // Nor can a member be broken on command while nobody knows the loads.
+  CHECK(!s.st().snapMember(0, kFailRupture, s.now));
+  s.run(100, 0.0f, false);
+  CHECK_EQ(s.st().state(), kStateFault);
+
+  s.run(100, 0.0f, true);
+  CHECK_EQ(s.st().state(), kStateRest);
+}
+
+TEST(structure_still_snaps_after_a_month_without_a_heal) {
+  // 2^31 ms is 24.9 days. The post-heal hold-off was an absolute time compared as a signed
+  // difference, so from then on, for another 24.9 days, nothing could snap.
+  Triangle t;
+  uint32_t now = 0x80000000u + 5000u;
+  t.sculpture.update(now - 10);
+  now = hold(t.sculpture, now, now + 3000, {60.0f, 0.0f});
+  CHECK_EQ(t.log.count(kEventSnap) > 0, true);
+  CHECK_EQ(t.st().state(), kStateCollapsed);
+
+  // The hold-off itself still works, also across the wrap of the clock.
+  Triangle u;
+  now = 0xFFFFFFFFu - 4000u;
+  now = hold(u.sculpture, now, now + 500, {60.0f, 0.0f});
+  CHECK_EQ(u.st().state(), kStateCollapsed);
+  while (u.st().state() != kStateHealing) now = hold(u.sculpture, now + 10, now + 10, {0.0f, 0.0f});
+  const int snaps = u.log.count(kEventSnap);
+  now = hold(u.sculpture, now + 10, now + 1600,
+             {60.0f, 0.0f});  // 1.5 s weld + part of the 0.6 s grace
+  CHECK_EQ(u.log.count(kEventSnap), snaps);
+  now = hold(u.sculpture, now + 10, now + 1500, {60.0f, 0.0f});
+  CHECK(u.log.count(kEventSnap) > snaps);
+}
+
+TEST(structure_shrugs_off_readings_that_are_not_numbers) {
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  const float inf = std::numeric_limits<float>::infinity();
+
+  // Model mode, loads injected.
+  Triangle t;
+  hold(t.sculpture, 0, 200, {nan, inf});
+  for (uint8_t m = 0; m < 3; ++m) CHECK_EQ(t.st().member(m).force, 0.0f);
+  hold(t.sculpture, 210, 400, {Triangle::loadFor(0.5f), 0.0f});
+  CHECK_NEAR(t.st().member(1).utilization, 0.5, 0.01);  // it used to be NaN from here on
+
+  // Direct mode, through the sensor interface: a NaN reading is a faulted sensor.
+  DirectSculpture<3> d;
+  d.setCapacityAll(10.0f, 10.0f);
+  d.structure().behavior().smoothingMs = 0;
+  d.begin(0);
+  d.structure().setSensor(0, nan);
+  d.structure().setSensor(1, -inf);
+  d.structure().setSensor(2, 3.0f);
+  d.update(10);
+  CHECK_EQ(d.structure().member(0).faulted, 1);
+  CHECK_EQ(d.structure().member(1).faulted, 1);
+  CHECK_EQ(d.structure().member(0).force, 0.0f);
+  CHECK_NEAR(d.structure().member(2).force, 3.0, 1e-5);
+  d.structure().setSensor(0, 4.0f);
+  d.update(20);
+  CHECK_EQ(d.structure().member(0).faulted, 0);
+  CHECK_NEAR(d.structure().member(0).force, 4.0, 1e-5);
+}
+
+TEST(structure_a_triangle_with_one_load_point_and_one_cell) {
+  // The smallest model-mode sculpture: one load point (straight down), one load cell in a
+  // rafter. The preset leaves out its sideways load point when there is no room for it.
+  Sculpture<3, 3, 1, 1> s;
+  CHECK(presets::equilateralTriangle(s.truss(), 0.5f));
+  CHECK_EQ(s.truss().loadCount(), 1);
+  s.truss().setCapacityAll(20.0f, 10.0f);
+  s.addMemberSensor(2);
+  CHECK_EQ(s.begin(0), kConfigOk);
+  const float down[1] = {10.0f};
+  for (uint32_t t = 0; t <= 200; t += 10) {
+    s.structure().injectLoads(down);
+    s.update(t);
+  }
+  CHECK(s.structure().member(0).force > 0.0f);  // the tie is pulled
+  CHECK(s.structure().member(1).force < 0.0f);  // the rafters are squeezed
+  CHECK_NEAR(s.structure().member(1).force, s.structure().member(2).force, 1e-4);
+}
+
+TEST(structure_says_so_when_a_preset_does_not_fit) {
+  // A six-panel Pratt bridge needs 12 joints, 23 members (cross-braced) and 5 load points.
+  Sculpture<12, 23, 3, 3> small;  // someone counted the hangers wrong
+  CHECK(!presets::pratt(small.truss(), 6, 1.0f, 1.0f, true));
+  CHECK_EQ(small.begin(0), kConfigNoMemory);  // it used to say "no members"
+
+  // The same when a hand-made truss runs out of room part-way.
+  Sculpture<3, 2, 1, 1> cramped;
+  cramped.truss().addJoint(0, 0);
+  cramped.truss().addJoint(1, 0);
+  cramped.truss().addJoint(0.5f, 1);
+  cramped.truss().addMember(0, 1);
+  cramped.truss().addMember(1, 2);
+  CHECK_EQ(cramped.truss().addMember(0, 2), kNone);
+  cramped.truss().pin(0);
+  cramped.truss().roller(1);
+  cramped.truss().addVerticalLoad(2);
+  CHECK_EQ(cramped.begin(0), kConfigNoMemory);
+
+  // Describing it again from scratch clears the mark.
+  Sculpture<3, 3, 2, 2> fine;
+  CHECK(!presets::warren(fine.truss(), 4, 1.0f, 1.0f));
+  CHECK(presets::equilateralTriangle(fine.truss(), 0.5f));
+  CHECK_EQ(fine.begin(0), kConfigOk);
+}
 
 TEST(direct_mode_shows_each_sensor_on_its_member) {
   DirectSculpture<3> s;

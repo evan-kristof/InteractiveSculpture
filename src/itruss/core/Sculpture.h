@@ -117,8 +117,10 @@ class Sculpture {
           const bool valid = sensors_->read(i, force);
           structure_.setSensor(i, force, valid);
         }
-        structure_.setAlarm(sensors_->overloaded());
       }
+      // Protecting the real cells does not depend on what is driving the show: a visitor
+      // can overload the sculpture just as well while a demo is playing.
+      structure_.setSensorAlarm(sensors_->overloaded());
     }
     if (!ticked_ || (uint32_t)(nowMs - lastTick_) >= tickMs_) {
       ticked_ = true;

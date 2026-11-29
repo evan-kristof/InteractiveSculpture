@@ -151,7 +151,11 @@ struct MemoryStorage : itruss::Storage {
     bytes[address] = value;
     ++writes;
   }
-  void commit() override { ++commits; }
+  bool failCommit = false;  ///< a flash that refuses the write
+  bool commit() override {
+    ++commits;
+    return !failCommit;
+  }
 };
 
 struct ByteLog : itruss::ByteSink {

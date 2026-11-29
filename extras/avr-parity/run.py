@@ -5,7 +5,9 @@ The library is developed and unit-tested on a desktop machine, where `int` has 3
 floating point comes from the CPU. On an 8-bit AVR `int` has 16 bits and floating point is a
 software library. This script proves the two builds behave the same: it compiles
 Parity/parity.h for both, runs the AVR binary in the simavr simulator, and compares the two
-transcripts (integers exactly, decimals to within one unit of the last printed digit).
+transcripts (integers exactly, decimals to within 1.5 units of the last printed digit: the
+two builds may round a value that lies close to a half in opposite directions, and software
+floating point on the AVR may differ from the desktop's in the last bit).
 
 Requirements: a C++ compiler, simavr, and either arduino-cli with the arduino:avr core
 (default) or a ready-made .elf passed with --elf.

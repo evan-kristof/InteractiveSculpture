@@ -67,6 +67,19 @@ TEST(math8_ease_and_gamma_are_monotonic) {
   CHECK(gamma8(128) < 128);  // darkens the mid tones
 }
 
+TEST(math8_square_root_undoes_gamma) {
+  CHECK_EQ(sqrt8(0), 0);
+  CHECK_EQ(sqrt8(255), 255);
+  int last = 0;
+  for (int light = 0; light <= 255; ++light) {
+    const int level = sqrt8((uint8_t)light);
+    CHECK(level >= last);
+    last = level;
+    // Asking for this much light and running the answer through the gamma curve gives it back.
+    CHECK(gamma8((uint8_t)level) >= light - 2 && gamma8((uint8_t)level) <= light + 1);
+  }
+}
+
 TEST(math8_unit_conversion_clamps) {
   CHECK_EQ(unitToU8(-1.0f), 0);
   CHECK_EQ(unitToU8(0.0f), 0);
@@ -93,7 +106,8 @@ TEST(math8_hash_and_rng_are_reproducible) {
 TEST(linalg_cholesky_solves_a_known_system) {
   // A = [4 2; 2 3], b = [10; 8]  ->  x = [1.75; 1.5]
   float a[3] = {4.0f, 2.0f, 3.0f};
-  CHECK(linalg::choleskyFactor(a, 2, 1e-6f));
+  float work[2];
+  CHECK(linalg::choleskyFactor(a, 2, 1e-6f, work));
   float b[2] = {10.0f, 8.0f};
   linalg::choleskySolve(a, 2, b);
   CHECK_NEAR(b[0], 1.75, 1e-5);
@@ -101,12 +115,69 @@ TEST(linalg_cholesky_solves_a_known_system) {
 }
 
 TEST(linalg_cholesky_rejects_singular_and_indefinite) {
+  float work[2];
   float singular[3] = {1.0f, 2.0f, 4.0f};  // [1 2; 2 4]
-  CHECK(!linalg::choleskyFactor(singular, 2, 1e-5f));
+  CHECK(!linalg::choleskyFactor(singular, 2, 1e-5f, work));
   float indefinite[3] = {1.0f, 3.0f, 1.0f};
-  CHECK(!linalg::choleskyFactor(indefinite, 2, 1e-5f));
+  CHECK(!linalg::choleskyFactor(indefinite, 2, 1e-5f, work));
   float zero[1] = {0.0f};
-  CHECK(!linalg::choleskyFactor(zero, 1, 1e-5f));
+  CHECK(!linalg::choleskyFactor(zero, 1, 1e-5f, work));
+}
+
+TEST(linalg_pivoted_cholesky_solves_in_the_callers_numbering) {
+  // A symmetric positive definite 5 x 5 with its largest diagonal last, so that pivoting
+  // has to reorder it: A = B^T B + D.
+  const double b[5][5] = {
+      {1, 2, 0, -1, 3}, {0, 1, 4, 2, -2}, {2, 0, 1, 1, 5}, {1, -3, 2, 0, 1}, {0, 1, 1, 4, 6}};
+  double full[5][5];
+  for (int i = 0; i < 5; ++i) {
+    for (int j = 0; j < 5; ++j) {
+      full[i][j] = i == j ? 0.5 * (i + 1) : 0.0;
+      for (int k = 0; k < 5; ++k) full[i][j] += b[k][i] * b[k][j];
+    }
+  }
+  const double want[5] = {1.5, -2.0, 0.25, 3.0, -1.0};
+  double rhs[5];
+  for (int i = 0; i < 5; ++i) {
+    rhs[i] = 0.0;
+    for (int j = 0; j < 5; ++j) rhs[i] += full[i][j] * want[j];
+  }
+
+  float a[15];
+  for (uint8_t i = 0; i < 5; ++i) {
+    for (uint8_t j = 0; j <= i; ++j) a[linalg::packedIndex(i, j)] = (float)full[i][j];
+  }
+  float work[5];
+  // The caller's table: where each of its unknowns sits in the matrix; 0xFF = not in it.
+  uint8_t labels[7] = {0, 1, 0xFF, 2, 3, 0xFF, 4};
+  CHECK(linalg::choleskyFactorPivoted(a, 5, 1e-6f, work, labels, 7));
+  CHECK_EQ(labels[2], 0xFF);
+  CHECK_EQ(labels[5], 0xFF);
+  CHECK(labels[6] == 0);  // the largest diagonal was the last unknown: it is eliminated first
+  const uint8_t unknown[5] = {0, 1, 3, 4, 6};  // entries of `labels` that are unknowns 0..4
+  bool seen[5] = {false, false, false, false, false};
+  for (int i = 0; i < 5; ++i) seen[labels[unknown[i]]] = true;
+  for (int i = 0; i < 5; ++i) CHECK(seen[i]);  // still a permutation
+
+  float x[5];
+  for (int i = 0; i < 5; ++i) x[labels[unknown[i]]] = (float)rhs[i];
+  linalg::choleskySolve(a, 5, x);
+  for (int i = 0; i < 5; ++i) CHECK_NEAR(x[labels[unknown[i]]], want[i], 2e-4);
+}
+
+TEST(linalg_pivoted_cholesky_rejects_singular_and_indefinite) {
+  float work[3];
+  float singular[3] = {1.0f, 2.0f, 4.0f};  // [1 2; 2 4]
+  CHECK(!linalg::choleskyFactorPivoted(singular, 2, 1e-5f, work, nullptr, 0));
+  float indefinite[3] = {1.0f, 3.0f, 1.0f};
+  CHECK(!linalg::choleskyFactorPivoted(indefinite, 2, 1e-5f, work, nullptr, 0));
+  float zero[1] = {0.0f};
+  CHECK(!linalg::choleskyFactorPivoted(zero, 1, 1e-5f, work, nullptr, 0));
+  // Rank 2 of 3: the third row is the sum of the first two.
+  float rankTwo[6] = {2.0f, 1.0f, 3.0f, 3.0f, 4.0f, 7.0f};
+  CHECK(!linalg::choleskyFactorPivoted(rankTwo, 3, 1e-5f, work, nullptr, 0));
+  float fine[6] = {2.0f, 1.0f, 3.0f, 3.0f, 4.0f, 7.5f};
+  CHECK(linalg::choleskyFactorPivoted(fine, 3, 1e-5f, work, nullptr, 0));
 }
 
 TEST(linalg_packed_layout) {

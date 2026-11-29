@@ -24,14 +24,26 @@
  *
  * Calibration: on boards with more flash than an Uno the serial console is built in (115200
  * baud, type `help`). On an Uno or Nano, run the Calibration example once; its `save` stores
- * the result in EEPROM and this sketch picks it up from there. See docs/CALIBRATION.md.
+ * the result in EEPROM and this sketch picks it up from there. A Leonardo or Micro has 28 KB
+ * for sketches, of which its USB code takes 2 to 3 KB, and no room left to read it back:
+ * there, copy the scale that the Calibration example's `status` shows into kCountsPerPound
+ * below. See docs/CALIBRATION.md.
  */
 #include <Adafruit_NeoPixel.h>
 #include <InteractiveTruss.h>
 
-// The serial console needs about 9 KB of flash: on wherever there is room for it.
+// The serial console needs about 12 KB of flash: on wherever there is room for it.
 #ifndef USE_CONSOLE
 #define USE_CONSOLE ITRUSS_BOARD_BIG
+#endif
+// Calibration and preferences stored by `save` (here or in the Calibration example) and read
+// back at power-up: about 670 bytes, which a Leonardo or Micro does not have to spare.
+#ifndef USE_SETTINGS
+#if defined(__AVR_ATmega32U4__) && !USE_CONSOLE
+#define USE_SETTINGS 0
+#else
+#define USE_SETTINGS 1
+#endif
 #endif
 
 using namespace itruss;
@@ -40,6 +52,7 @@ using namespace itruss;
 const uint8_t kMembers = 3;
 const uint8_t kPixelsPerMember = 12;  // LEDs along each member
 const uint8_t kHxData[] = ITRUSS_PIN_HX_DATA;
+ITRUSS_REQUIRE_HX_PINS(kHxData, kMembers);
 
 // ---- calibration defaults (replaced by whatever `save` stored in EEPROM) -------------------
 const float kCountsPerPound = 27470.0f;  // found for the small round cells of the 2021 build
@@ -55,11 +68,12 @@ LoadCellArray<kMembers> cells(hal, ITRUSS_PIN_HX_CLOCK, kHxData);
 
 Adafruit_NeoPixel strip(kMembers * kPixelsPerMember, ITRUSS_PIN_PIXELS, NEO_GRB + NEO_KHZ800);
 NeoPixelSink<Adafruit_NeoPixel> pixels(strip);
-BuzzerAudio buzzer(ITRUSS_PIN_BUZZER);
+Buzzer<ITRUSS_PIN_BUZZER> buzzer;
 PushButton button(ITRUSS_PIN_BUTTON);
 
 DirectSculpture<kMembers> sculpture;
 
+#if USE_SETTINGS
 BoardStorage storage;
 Settings settings(storage);
 
@@ -71,6 +85,7 @@ SettingsTargets settingsTargets() {
   t.cells = &cells;
   return t;
 }
+#endif
 
 #if USE_CONSOLE
 StreamPort serialPort(Serial);
@@ -80,7 +95,9 @@ ConsoleTargets consoleTargets() {
   t.lights = &sculpture.lights();
   t.sound = &sculpture.sound();
   t.cells = &cells;
+#if USE_SETTINGS
   t.settings = &settings;
+#endif
   return t;
 }
 Console console(serialPort, consoleTargets());
@@ -93,7 +110,9 @@ void setup() {
   strip.begin();
   strip.show();
   button.begin();
+#if USE_SETTINGS
   storage.begin();
+#endif
 
   // Load cells.
   cells.begin(millis());
@@ -113,8 +132,10 @@ void setup() {
   sculpture.lights().mapEvenly(kMembers, kPixelsPerMember);
   sculpture.lights().config().maxMilliamps = 1500;  // what your 5 V supply can spare for LEDs
 
+#if USE_SETTINGS
   // Stored calibration and preferences, if any, replace the defaults above.
   settings.load(settingsTargets());
+#endif
 
   sculpture.begin(millis());
 #if USE_CONSOLE

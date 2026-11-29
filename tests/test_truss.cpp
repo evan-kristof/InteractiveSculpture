@@ -5,10 +5,12 @@
  * SPDX-License-Identifier: MIT
  */
 #include <cmath>
+#include <cstdio>
 #include <vector>
 
 #include "InteractiveTruss.h"
 #include "fakes.h"
+#include "itruss/core/Linalg.h"
 #include "mini_test.h"
 
 using namespace itruss;
@@ -51,6 +53,84 @@ std::vector<float> memberForces(S& sculpture, const std::vector<float>& loads) {
   sculpture.structure().solver().memberForces(loads.data(), out.data());
   return out;
 }
+
+/**
+ * Is the truss, without the members in `broken`, a structure or a mechanism? Decided the
+ * slow, sure way: the stiffness matrix in double precision, eliminated with full pivoting.
+ */
+bool trulyStable(const TrussModel& model, const std::vector<bool>& broken,
+                 const std::vector<float>& rigidity) {
+  std::vector<int> dof(2u * model.jointCount(), -1);
+  int n = 0;
+  for (uint8_t j = 0; j < model.jointCount(); ++j) {
+    if (!(model.joint(j).fixity & kFixX)) dof[2u * j] = n++;
+    if (!(model.joint(j).fixity & kFixY)) dof[2u * j + 1u] = n++;
+  }
+  std::vector<double> a((size_t)n * (size_t)n, 0.0);
+  for (uint8_t m = 0; m < model.memberCount(); ++m) {
+    float c, s, length;
+    if (broken[m] || !model.memberAxis(m, c, s, length)) continue;
+    const double axial = (double)rigidity[m] / (double)length;
+    const double g[4] = {-(double)c, -(double)s, (double)c, (double)s};
+    const int d[4] = {dof[2u * model.member(m).a], dof[2u * model.member(m).a + 1u],
+                      dof[2u * model.member(m).b], dof[2u * model.member(m).b + 1u]};
+    for (int p = 0; p < 4; ++p) {
+      for (int q = 0; q < 4; ++q) {
+        if (d[p] >= 0 && d[q] >= 0)
+          a[(size_t)d[p] * (size_t)n + (size_t)d[q]] += axial * g[p] * g[q];
+      }
+    }
+  }
+  double scale = 0.0;
+  for (int i = 0; i < n; ++i) scale = std::max(scale, a[(size_t)i * (size_t)n + (size_t)i]);
+  for (int j = 0; j < n; ++j) {
+    int best = j;
+    for (int i = j + 1; i < n; ++i) {
+      if (a[(size_t)i * (size_t)n + (size_t)i] > a[(size_t)best * (size_t)n + (size_t)best])
+        best = i;
+    }
+    for (int k = 0; k < n; ++k)
+      std::swap(a[(size_t)j * (size_t)n + (size_t)k], a[(size_t)best * (size_t)n + (size_t)k]);
+    for (int k = 0; k < n; ++k)
+      std::swap(a[(size_t)k * (size_t)n + (size_t)j], a[(size_t)k * (size_t)n + (size_t)best]);
+    const double pivot = a[(size_t)j * (size_t)n + (size_t)j];
+    if (!(pivot > scale * 1e-9)) return false;
+    for (int i = j + 1; i < n; ++i) {
+      const double factor = a[(size_t)i * (size_t)n + (size_t)j] / pivot;
+      if (factor == 0.0) continue;
+      for (int k = j + 1; k < n; ++k)
+        a[(size_t)i * (size_t)n + (size_t)k] -= factor * a[(size_t)j * (size_t)n + (size_t)k];
+    }
+  }
+  return true;
+}
+
+/// A solver with room for the largest preset tried below (30 panels).
+struct BigSolver {
+  static const int kJoints = 62, kMembers = 122, kLoads = 30;
+  std::vector<Joint> joints = std::vector<Joint>(kJoints);
+  std::vector<Member> members = std::vector<Member>(kMembers);
+  std::vector<LoadPoint> loads = std::vector<LoadPoint>(kLoads);
+  std::vector<float> factor = std::vector<float>(linalg::packedSize((uint8_t)(2 * kJoints)));
+  std::vector<float> vector = std::vector<float>(2 * kJoints);
+  std::vector<uint8_t> dofMap = std::vector<uint8_t>(2 * kJoints);
+  std::vector<float> influence = std::vector<float>((size_t)kMembers * kLoads);
+  TrussModel model{joints.data(), kJoints, members.data(), kMembers, loads.data(), kLoads};
+
+  SolverStorage storage() {
+    SolverStorage s;
+    s.factor = factor.data();
+    s.factorCapacity = (uint16_t)factor.size();
+    s.vector = vector.data();
+    s.dofMap = dofMap.data();
+    s.dofCapacity = (uint8_t)dofMap.size();
+    s.memberInfluence = influence.data();
+    s.memberInfluenceCapacity = (uint16_t)influence.size();
+    s.jointInfluence = nullptr;
+    s.jointInfluenceCapacity = 0;
+    return s;
+  }
+};
 
 }  // namespace
 
@@ -297,6 +377,145 @@ TEST(solver_detects_mechanisms) {
   CHECK_EQ(s.begin(0), kConfigOk);
 }
 
+namespace {
+
+/// How often the solver's verdict (32-bit floats) differs from the truth (64-bit, full
+/// pivoting), over every preset at the given sizes: the intact truss, each member taken out
+/// alone, and pairs of members one or two apart in the numbering taken out together (every
+/// member up to 12 panels, every 3rd up to 20, every 7th above). `section(i)` gives member
+/// i's rigidity. With `report`, every wrong verdict is printed.
+struct Tally {
+  int cases = 0, mechanisms = 0;
+  int calledStable = 0;     ///< mechanisms the solver took for structures: no collapse shown
+  int calledMechanism = 0;  ///< structures it took for mechanisms: a collapse that is not one
+};
+
+template <typename Section>
+Tally verdicts(const std::vector<int>& sizes, Section section, bool report = true) {
+  BigSolver big;
+  TrussSolver solver(big.storage());
+  Tally tally;
+  for (int family = 0; family < 5; ++family) {
+    for (int panels : sizes) {
+      bool made = false;
+      const float height = family == 0 ? 0.8f : 1.0f;
+      switch (family) {
+        case 0: made = presets::warren(big.model, (uint8_t)panels, 1.0f, height); break;
+        case 1: made = presets::pratt(big.model, (uint8_t)panels, 1.0f, height, false); break;
+        case 2: made = presets::pratt(big.model, (uint8_t)panels, 1.0f, height, true); break;
+        case 3: made = presets::howe(big.model, (uint8_t)panels, 1.0f, height, false); break;
+        default: made = presets::howe(big.model, (uint8_t)panels, 1.0f, height, true); break;
+      }
+      if (!made) continue;  // Pratt and Howe need an even number of panels, four or more
+      const int m = big.model.memberCount();
+      std::vector<float> rigidity((size_t)m, 1.0f);
+      for (int i = 0; i < m; ++i) {
+        rigidity[(size_t)i] = section(i);
+        big.members[(size_t)i].rigidity = rigidity[(size_t)i];
+      }
+      const int stride = panels <= 12 ? 1 : (panels <= 20 ? 3 : 7);
+      for (int first = -1; first < m; first += (first < 0 ? 1 : stride)) {
+        for (int gap : {0, 1, 2}) {
+          if (first < 0 && gap > 0) break;  // the intact truss, once
+          if (gap > 0 && first + gap >= m) continue;
+          std::vector<bool> broken((size_t)m, false);
+          std::vector<uint8_t> bits((size_t)(m + 7) / 8, 0);
+          if (first >= 0) {
+            broken[(size_t)first] = true;
+            bitsetAssign(bits.data(), (uint8_t)first, true);
+            if (gap > 0) {
+              broken[(size_t)(first + gap)] = true;
+              bitsetAssign(bits.data(), (uint8_t)(first + gap), true);
+            }
+          }
+          const bool truth = trulyStable(big.model, broken, rigidity);
+          const bool verdict = solver.solve(big.model, bits.data()) == kSolveOk;
+          ++tally.cases;
+          if (!truth) ++tally.mechanisms;
+          if (truth != verdict) {
+            ++(verdict ? tally.calledStable : tally.calledMechanism);
+            if (report)
+              std::printf("    family %d, %d panels, broken %d+%d: truth %d, solver %d\n", family,
+                          panels, first, gap, (int)truth, (int)verdict);
+          }
+        }
+      }
+    }
+  }
+  return tally;
+}
+
+#if ITRUSS_SOLVER_PIVOTING
+const std::vector<int> kSizes = {2, 3, 4, 5, 6, 7, 8, 10, 12, 16, 20, 24, 30};
+#else
+// Built with ITRUSS_SOLVER_PIVOTING 0, as on the boards with 2 KB of RAM, the solver does
+// without pivoting; the tests cover what fits such a board, and much more: up to eight
+// panels, seventeen joints.
+const std::vector<int> kSizes = {2, 3, 4, 5, 6, 7, 8};
+#endif
+
+}  // namespace
+
+TEST(solver_tells_a_mechanism_from_a_structure_at_every_size) {
+  // The question behind every collapse. Before the solver pivoted, it called a bridge of
+  // eight panels or more "stable" with its top chord gone. First with every member alike,
+  // then with chords, posts and braces of different sections, up to 17 : 1.
+  const float sections[5] = {1.0f, 3.0f, 0.5f, 5.0f, 0.3f};
+  const Tally alike = verdicts(kSizes, [](int) { return 1.0f; });
+  const Tally mixed = verdicts(kSizes, [&](int i) { return sections[(i * 7 + 3) % 5]; });
+  const int cases = alike.cases + mixed.cases;
+  const int mechanisms = alike.mechanisms + mixed.mechanisms;
+#if ITRUSS_SOLVER_PIVOTING
+  CHECK(cases > 5000);
+  CHECK(mechanisms > 4000 && cases - mechanisms > 200);  // plenty of both kinds
+#else
+  CHECK(cases > 1500);
+  CHECK(mechanisms > 1000 && cases - mechanisms > 100);
+#endif
+  CHECK_EQ(alike.calledStable + alike.calledMechanism, 0);
+  CHECK_EQ(mixed.calledStable + mixed.calledMechanism, 0);
+}
+
+TEST(solver_copes_with_members_of_very_different_sections) {
+  // How far apart may the members' rigidities (E x A) be? A third of the members a hundred
+  // times stiffer than the rest: every verdict still right, at every size.
+  const Tally hundred =
+      verdicts(kSizes, [](int i) { return (i * 7 + 3) % 3 == 0 ? 100.0f : 1.0f; });
+  CHECK(hundred.cases > 1000);
+  CHECK_EQ(hundred.calledStable + hundred.calledMechanism, 0);
+#if ITRUSS_SOLVER_PIVOTING
+  // A thousand times: the largest bridges (20 to 30 panels) start to be taken for
+  // mechanisms when they are not; begin() then reports kConfigUnstable for the intact
+  // truss. The error only ever goes that way: a real mechanism is never taken for a
+  // structure, so a collapse is never missed.
+  const Tally thousand =
+      verdicts(kSizes, [](int i) { return (i * 7 + 3) % 3 == 0 ? 1000.0f : 1.0f; }, false);
+  CHECK_EQ(thousand.calledStable, 0);
+  CHECK(thousand.calledMechanism > 0);  // the limit is real: keep the docs honest about it
+#endif
+}
+
+TEST(solver_pivoting_does_not_change_the_answers) {
+  // The factorisation reorders the unknowns behind the scenes. Forces and displacements of
+  // a bridge with supports in the middle of the numbering, loads everywhere and members of
+  // different stiffness must come out as before: in equilibrium, and symmetric.
+  Sculpture<12, 23, 5, 5, true> s;
+  presets::pratt(s.truss(), 6, 1.0f, 1.2f, true);
+  CHECK_EQ(s.begin(0), kConfigOk);
+  const std::vector<float> loads = {3.0f, -1.0f, 7.0f, 2.5f, 4.0f};
+  const std::vector<float> forces = memberForces(s, loads);
+  CHECK(worstImbalance(s.truss(), forces, loads) < 2e-4f);
+
+  std::vector<float> xy(24);
+  const std::vector<float> centre = {0.0f, 0.0f, 1.0f, 0.0f, 0.0f};
+  CHECK(s.structure().solver().displacements(centre.data(), xy.data()));
+  CHECK(xy[2 * 3 + 1] < 0.0f);                          // mid-span goes down
+  CHECK_NEAR(xy[2 * 2 + 1], xy[2 * 4 + 1], 1e-4);       // symmetrically
+  CHECK_NEAR(xy[1], 0.0, 1e-7);                         // the pin does not move
+  CHECK_NEAR(xy[2 * 6 + 1], 0.0, 1e-7);                 // the roller only sideways
+  CHECK(xy[2 * 6] > 0.0f);
+}
+
 TEST(solver_needs_enough_supports) {
   Sculpture<3, 3, 2, 2> s;
   presets::equilateralTriangle(s.truss(), 1.0f);
@@ -405,12 +624,37 @@ TEST(estimator_rejects_layouts_that_cannot_see_the_loads) {
   for (uint8_t k = 0; k < 4; ++k) bridge.addLoadSensor(k);
   CHECK_EQ(bridge.begin(0), kConfigUnobservable);
 
+  // The tie and the right rafter meet at the roller, where no load acts: the horizontal
+  // balance of that joint ties one force to the other (tie = -0.5 x rafter), so these two
+  // cells are one measurement, not two. The left rafter is the one that cannot be spared.
+  Sculpture<3, 3, 2, 2> twins;
+  presets::equilateralTriangle(twins.truss(), 0.5f);
+  twins.addMemberSensor(0);
+  twins.addMemberSensor(1);
+  CHECK_EQ(twins.begin(0), kConfigUnobservable);
+}
+
+TEST(structure_names_what_is_wrong_with_a_description) {
   // A sensor that points at a member that does not exist.
   Sculpture<3, 3, 2, 2> bad;
   presets::equilateralTriangle(bad.truss(), 0.5f);
   bad.addMemberSensor(1);
   bad.addMemberSensor(9);
-  CHECK_EQ(bad.begin(0), kConfigUnobservable);
+  CHECK_EQ(bad.begin(0), kConfigBadSensor);
+
+  // ... or at a load point that does not exist.
+  Sculpture<3, 3, 2, 2> worse;
+  presets::equilateralTriangle(worse.truss(), 0.5f);
+  worse.addLoadSensor(0);
+  worse.addLoadSensor(2);
+  CHECK_EQ(worse.begin(0), kConfigBadSensor);
+
+  // Every joint held: nothing can move, so there is nothing to solve. That is not a
+  // mechanism, and must not be reported as one.
+  Sculpture<3, 3, 2, 2> rigid;
+  presets::equilateralTriangle(rigid.truss(), 0.5f);
+  for (uint8_t j = 0; j < 3; ++j) rigid.truss().pin(j);
+  CHECK_EQ(rigid.begin(0), kConfigEmpty);
 }
 
 TEST(estimator_mixes_hanger_cells_and_member_cells) {

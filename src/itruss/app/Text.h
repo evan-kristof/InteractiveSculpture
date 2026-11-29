@@ -20,7 +20,14 @@ class TextPort {
  public:
   /** @return the next received byte, or -1 if nothing is waiting. */
   virtual int readByte() = 0;
+  /** Send one byte. A port whose buffer is full may wait here until there is room. */
   virtual void writeByte(uint8_t value) = 0;
+  /**
+   * How many bytes writeByte() takes right now without waiting, or -1 if the port cannot
+   * tell (writing is then taken to cost no time, which is true of a PC and of a test).
+   * The console's telemetry stream goes by this, so that it never waits for a serial port.
+   */
+  virtual int writeRoom() { return -1; }
 
  protected:
   ~TextPort() {}

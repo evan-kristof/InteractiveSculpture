@@ -5,9 +5,10 @@
  * Handles everything between the amplifier and the structural model:
  *
  *   - spike rejection (median of three) and smoothing
- *   - tare and two-point calibration, both non-blocking
- *   - slow zero tracking, so thermal drift does not leave a member glowing
- *     after a few hours in a gallery
+ *   - tare (the zero) and calibration against one known force (the scale),
+ *     both non-blocking
+ *   - slow, bounded zero tracking, so thermal drift does not leave a member
+ *     glowing after a few hours in a gallery
  *   - fault detection: railed input, frozen output, missing data
  *   - an overload flag when the reading approaches the cell's real rating
  *
@@ -36,7 +37,15 @@ class LoadCell {
   float countsPerUnit() const { return countsPerUnit_; }
   int32_t zero() const { return zero_; }
 
-  /** Average the next `samples` readings and use that as the new zero. Non-blocking. */
+  /**
+   * Average the next `samples` readings and use that as the new zero. Non-blocking.
+   * If the cell drops out before the tare is complete, the tare is abandoned and the zero
+   * stays as it was: readings from before and after a fault are never averaged together.
+   * A tare asked for while the cell is out (missing, railed or frozen) is not kept for
+   * later either. Only a cell that has not been tared at all since power-up (it was not
+   * there when the sketch started) is tared when it turns up, since its zero is anybody's
+   * guess until then.
+   */
   void tare(uint8_t samples = 8);
   bool taring() const { return tareLeft_ > 0; }
   /** True once after a tare completed (reading it clears it). */
@@ -56,8 +65,14 @@ class LoadCell {
   /** Smoothing factor per sample, 0 < alpha <= 1 (1 = none). Default 0.5. */
   void setSmoothing(float alpha);
   /**
-   * Zero tracking: while |force| stays below `window` for `holdMs`, creep the zero towards
-   * the reading. window = 0 switches it off (the default).
+   * Zero tracking: once |force| has stayed below `window` for `holdMs`, creep the zero
+   * towards the reading. window = 0 switches it off (the default).
+   *
+   * It is deliberately slow and bounded, so that it can follow drift but not a person:
+   * the zero moves at a pace that takes about a minute to close a gap, whatever the sample
+   * rate, and never further than four windows from where the last tare (or
+   * setCalibration) put it. A push that grows slowly enough to hide inside the window can
+   * therefore cost at most that much, and a tare takes it out again.
    */
   void setZeroTracking(float window, uint16_t holdMs = 4000);
 
@@ -76,6 +91,11 @@ class LoadCell {
    * fault; the driver reports it as missing if it stays silent.
    */
   bool valid() const { return fault_ == kFaultNone; }
+  /**
+   * The reading is at 90 % or more of the rated capacity (and has not yet fallen below
+   * 80 %). The flag survives the cell going "railed": an input beyond the range of the
+   * ADC is what a gross overload looks like. It is cleared when the cell goes missing.
+   */
   bool overloaded() const { return overloaded_; }
   int32_t filteredCounts() const { return (int32_t)filtered_; }
   int32_t lastRaw() const { return history_[0]; }
@@ -92,8 +112,10 @@ class LoadCell {
   float trackWindow_;
   float tareSum_;
   int32_t zero_;
+  int32_t trackBase_;   ///< the zero as the last tare or setCalibration() left it
   int32_t history_[3];
   uint32_t quietSince_;
+  uint32_t trackedAt_;  ///< time of the last zero-tracking step
   uint16_t trackHoldMs_;
   uint8_t samples_;
   uint8_t tareLeft_;
@@ -103,7 +125,11 @@ class LoadCell {
   uint8_t fault_;
   bool overloaded_;
   bool tareDone_;
+  bool tared_;          ///< a tare has completed since power-up
+  bool tareOwed_;       ///< never tared, and the tare was cut short: do it when the cell is back
   bool quiet_;
+
+  void abandonTare();
 };
 
 }  // namespace itruss

@@ -56,7 +56,7 @@ EstimatorStatus ForceEstimator::build(const TrussSolver& intact, const SensorDef
     }
   }
 
-  if (!linalg::choleskyFactor(g, loads, kObservabilityTolerance)) {
+  if (!linalg::choleskyFactor(g, loads, kObservabilityTolerance, rhs)) {  // rhs: scratch for now
     return (EstimatorStatus)(status_ = kEstimatorUnobservable);
   }
 

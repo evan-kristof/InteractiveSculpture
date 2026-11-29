@@ -4,7 +4,7 @@
 # Needs clang with the wasm32 target, lld and wasi-libc. On Debian / Ubuntu:
 #   sudo apt install clang lld wasi-libc libclang-rt-18-dev-wasm32
 #
-# The result (itruss_sim.wasm, about 42 KB) is committed, so the simulator works straight
+# The result (itruss_sim.wasm, about 46 KB) is committed, so the simulator works straight
 # from a checkout or from GitHub Pages without a build step. Re-run this after changing
 # anything in src/ or sim_api.cpp.
 set -euo pipefail
@@ -22,7 +22,8 @@ sources=(
   "$repo/src/itruss/app/Text.cpp"
 )
 
-"$cxx" --target=wasm32-wasi -std=c++17 -O2 \
+# C++11, like the boards: the browser must not be the only place where newer C++ compiles.
+"$cxx" --target=wasm32-wasi -std=c++11 -O2 \
   -fno-exceptions -fno-rtti -nostdlib++ -mexec-model=reactor \
   -Wall -Wextra -Wno-unused-parameter \
   -I"$repo/src" \

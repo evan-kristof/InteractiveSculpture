@@ -7,8 +7,15 @@
  * below because the LED strip has to be laid in member order (or mapped with
  * LightEngine::mapMember()).
  *
- * All presets sit on a pin at the left end and a roller at the right end and
- * offer one vertical (downward) load point at every other bottom-chord joint.
+ * All presets sit on a pin at the left end and a roller at the right end. The
+ * bridges offer one vertical (downward) load point at every interior
+ * bottom-chord joint; the triangle has two load points on its apex, one
+ * pushing down and one pushing sideways (the second only if the model has
+ * room for two: a Sculpture<> with one load point gets the downward one).
+ *
+ * A preset returns false, and leaves the model empty, if its arguments make
+ * no sense or the model's storage is too small for it. In the second case
+ * Structure::begin() reports kConfigNoMemory.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -29,7 +36,7 @@ namespace presets {
  *        [2]   [1]                1 = right rafter (1-2)
  *         /     \                 2 = left rafter (0-2)
  *        0--[0]--1       loads:   0 = straight down on the apex
- *       pin    roller             1 = sideways (+x) on the apex
+ *       pin    roller             1 = sideways (+x) on the apex, if there is room
  *
  * @param base    distance between the supports
  * @param height  height of the apex

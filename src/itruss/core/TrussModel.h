@@ -59,6 +59,14 @@ class TrussModel {
   /** Remove every joint, member and load point. */
   void clear();
 
+  /**
+   * True once a joint, member or load point was refused for lack of room (or a preset found
+   * the storage too small for the truss it was asked for). Structure::begin() then reports
+   * kConfigNoMemory instead of solving a truss with pieces missing. Reset by clear().
+   */
+  bool overflowed() const { return overflowed_; }
+  void markOverflowed() { overflowed_ = true; }
+
   /** @return index of the new joint, or kNone if storage is full. */
   uint8_t addJoint(float x, float y);
 
@@ -127,6 +135,7 @@ class TrussModel {
   uint8_t jointCount_;
   uint8_t memberCount_;
   uint8_t loadCount_;
+  bool overflowed_;
 };
 
 }  // namespace itruss

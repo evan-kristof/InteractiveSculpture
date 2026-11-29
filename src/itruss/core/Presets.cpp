@@ -19,6 +19,7 @@ bool parallelChord(TrussModel& model, uint8_t panels, float panelLength, float h
   const uint8_t memberCount = (uint8_t)(4u * panels - 3u + (crossBrace ? 2u : 0u));
   if ((uint8_t)(2u * panels) > model.maxJoints() || memberCount > model.maxMembers() ||
       topCount > model.maxLoads()) {
+    model.markOverflowed();  // begin() will say "sizes too small", not "no members"
     return false;
   }
 
@@ -68,7 +69,10 @@ bool parallelChord(TrussModel& model, uint8_t panels, float panelLength, float h
 bool triangle(TrussModel& model, float base, float height, float apexAt) {
   model.clear();
   if (!(base > 0.0f) || !(height > 0.0f)) return false;
-  if (model.maxJoints() < 3 || model.maxMembers() < 3 || model.maxLoads() < 1) return false;
+  if (model.maxJoints() < 3 || model.maxMembers() < 3 || model.maxLoads() < 1) {
+    model.markOverflowed();
+    return false;
+  }
   const uint8_t a = model.addJoint(0.0f, 0.0f);
   const uint8_t b = model.addJoint(base, 0.0f);
   const uint8_t c = model.addJoint(base * apexAt, height);
@@ -78,7 +82,9 @@ bool triangle(TrussModel& model, float base, float height, float apexAt) {
   model.pin(a);
   model.roller(b);
   model.addVerticalLoad(c);
-  model.addLoad(c, 1.0f, 0.0f);  // silently skipped if there is only room for one load point
+  // The sideways load point only where there is room for it: with one load point (and one
+  // load cell) the triangle is still a sculpture that answers being pushed down.
+  if (model.maxLoads() >= 2) model.addLoad(c, 1.0f, 0.0f);
   return true;
 }
 
@@ -93,6 +99,7 @@ bool warren(TrussModel& model, uint8_t panels, float panelLength, float height) 
   const uint8_t memberCount = (uint8_t)(4u * panels - 1u);
   if ((uint8_t)(2u * panels + 1u) > model.maxJoints() || memberCount > model.maxMembers() ||
       (uint8_t)(panels - 1u) > model.maxLoads()) {
+    model.markOverflowed();
     return false;
   }
 

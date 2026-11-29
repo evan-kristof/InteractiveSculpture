@@ -22,7 +22,7 @@ env:
     - examples/SimulatedDemo
     - examples/Calibration
     - examples/SelfTest
-  SKETCHES_32U4: |
+  SKETCHES_LEAN: |  # Nano (30 KB for sketches) and Leonardo (28 KB): no model mode
     - examples/Minimal
     - examples/ClassicTriangle
     - examples/SimulatedDemo
@@ -67,19 +67,22 @@ jobs:
   # built for an ATmega2560, run in the simavr simulator and compared with the desktop run.
   # ---------------------------------------------------------------------------------------
   avr-parity:
-    name: AVR vs desktop parity (simavr)
+    name: AVR vs desktop parity, AVR timers (simavr)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: arduino/setup-arduino-cli@v2
-      - name: Install simavr and the AVR core
+      - name: Install simavr, the AVR core and the NeoPixel library
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends simavr
           arduino-cli core update-index
           arduino-cli core install arduino:avr
+          arduino-cli lib install "Adafruit NeoPixel"
       - name: Compare
         run: python3 extras/avr-parity/run.py
+      - name: Buzzer timer and millis() on a simulated Uno and Mega
+        run: python3 extras/avr-timers/run.py
 
   # ---------------------------------------------------------------------------------------
   # The browser simulator runs the library as WebAssembly. Check the module that is committed
@@ -140,12 +143,12 @@ jobs:
             fqbn: arduino:avr:nano
             platforms: |
               - name: arduino:avr
-            sketches: small
+            sketches: lean  # its bootloader leaves 30 KB: TwoCellTriangle needs 31 KB
           - name: Arduino Leonardo (ATmega32U4)
             fqbn: arduino:avr:leonardo
             platforms: |
               - name: arduino:avr
-            sketches: 32u4
+            sketches: lean
           # --- everything, including the sketch for the hardware as wired in 2021 ----------
           - name: Arduino Mega 2560
             fqbn: arduino:avr:mega
@@ -206,7 +209,7 @@ jobs:
             platforms: |
               - name: esp8266:esp8266
                 source-url: https://arduino.esp8266.com/stable/package_esp8266com_index.json
-            sketches: big
+            sketches: small  # three free pins for load cells: no PrattBridge
           - name: Raspberry Pi Pico (RP2040, Earle Philhower core)
             fqbn: rp2040:rp2040:rpipico
             platforms: |
@@ -242,7 +245,7 @@ jobs:
             - name: LiquidCrystal
           sketch-paths: >-
             ${{ matrix.board.sketches == 'small' && env.SKETCHES_SMALL
-             || matrix.board.sketches == '32u4' && env.SKETCHES_32U4
+             || matrix.board.sketches == 'lean' && env.SKETCHES_LEAN
              || matrix.board.sketches == 'all' && env.SKETCHES_ALL
              || env.SKETCHES_BIG }}
           enable-deltas-report: false
@@ -258,14 +261,46 @@ jobs:
         option:
           - name: PrattBridge with DFPlayer
             fqbn: arduino:avr:mega
+            platforms: |
+              - name: arduino:avr
             sketch: examples/PrattBridge
             define: -DUSE_DFPLAYER=1
+          - name: PrattBridge with DFPlayer on ESP32  # Serial1 on the profile's pins
+            fqbn: esp32:esp32:esp32
+            platforms: |
+              - name: esp32:esp32
+                source-url: https://espressif.github.io/arduino-esp32/package_esp32_index.json
+            sketch: examples/PrattBridge
+            define: -DUSE_DFPLAYER=1
+          - name: PrattBridge with DFPlayer on ESP32-S3
+            fqbn: esp32:esp32:esp32s3
+            platforms: |
+              - name: esp32:esp32
+                source-url: https://espressif.github.io/arduino-esp32/package_esp32_index.json
+            sketch: examples/PrattBridge
+            define: -DUSE_DFPLAYER=1
+          - name: ClassicTriangle with the buzzer on tone()
+            fqbn: arduino:avr:uno
+            platforms: |
+              - name: arduino:avr
+            sketch: examples/ClassicTriangle
+            define: -DITRUSS_BUZZER_USE_TONE
+          - name: ClassicTriangle without stored settings
+            fqbn: arduino:avr:uno
+            platforms: |
+              - name: arduino:avr
+            sketch: examples/ClassicTriangle
+            define: -DUSE_SETTINGS=0
           - name: ClassicTriangle without console
             fqbn: arduino:avr:mega
+            platforms: |
+              - name: arduino:avr
             sketch: examples/ClassicTriangle
             define: -DUSE_CONSOLE=0
           - name: TwoCellTriangle without console
             fqbn: arduino:avr:mega
+            platforms: |
+              - name: arduino:avr
             sketch: examples/TwoCellTriangle
             define: -DUSE_CONSOLE=0
     steps:
@@ -273,8 +308,7 @@ jobs:
       - uses: arduino/compile-sketches@v1
         with:
           fqbn: ${{ matrix.option.fqbn }}
-          platforms: |
-            - name: arduino:avr
+          platforms: ${{ matrix.option.platforms }}
           libraries: |
             - source-path: ./
             - name: Adafruit NeoPixel
