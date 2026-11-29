@@ -58,7 +58,7 @@ In ClassicTriangle and TwoCellTriangle the console is controlled by a macro at t
 #endif
 ```
 
-The figures are measured on a Mega: ClassicTriangle is 39194 B with the console and 26598 B without, TwoCellTriangle 46028 B and 32638 B.
+The figures are measured on a Mega: ClassicTriangle is 39496 B with the console and 26910 B without, TwoCellTriangle 46342 B and 32920 B.
 
 `ITRUSS_BOARD_BIG` comes from [BoardProfile.h](../src/itruss/boards/BoardProfile.h). It is 0 on the classic 8-bit AVR boards other than the Mega (Uno, Nano, Leonardo, Micro) and 1 on everything else, so on those boards these two sketches have no console. Calibrate them with the Calibration example, whose `save` stores the result in EEPROM. ClassicTriangle reads it at start-up there, except on a Leonardo or Micro; TwoCellTriangle without its console reads no stored settings, so copy the scales from `status` into the sketch (see [calibration](CALIBRATION.md#boards-without-eeprom)). To force the console off on a big board, define `USE_CONSOLE` as 0, for instance by editing the sketch; the CI workflow is set up to build both sketches that way for the Mega with `-DUSE_CONSOLE=0`.
 
@@ -463,8 +463,9 @@ The `snap` event line comes before the `snap!` reply because the event is raised
 ### Things to know about the stream
 
 - **Pacing.** Telemetry never waits for a serial port that reports its free buffer space. The console writes a line a piece at a time, and starts a piece only while the port's send buffer has at least 20 bytes free, enough for the longest piece: the time stamp with the opening brace (`{"t":` and up to ten digits, 15 bytes), the state and alarm flag with the start of the loads (`,"s":1,"a":0,"L":[`, 18 bytes), or a number with its comma (at most 15 bytes). `StreamPort` asks the stream with `availableForWrite()` (`TextPort::writeRoom()`). A host test drains the port at 5, 7, 13 and 21 bytes every 5 ms and checks that nothing is ever written into a full buffer. A new line starts only when the last one has gone, so the real rate is limited by the port: the 23-member bridge's line is about 300 bytes, about 26 ms at 115200 baud, so there `stream 20` gives fewer lines than asked for. Go by the time stamps `t`, not by the period.
-- A stream that cannot tell how much room it has (`SoftwareSerial`, for one, always answers 0) is written in one go, a whole line at a time, and the sketch waits while it goes out.
+- A stream that cannot tell how much room it has is written in one go, a whole line at a time, and the sketch waits while it goes out. `StreamPort` takes a stream that has never reported room for 32 bytes or more to be one of those: the AVR `SoftwareSerial` always answers 0, and EspSoftwareSerial (the ESP8266's, and the usual one on the ESP32) and the Pico core's `Serial1` and `Serial2` answer 1 or 0.
 - Command replies, event lines and `watch` lines are written at once and may wait for the port. Each of them first finishes a telemetry line that is half sent, and that finishing may wait too, so a line is always one whole JSON object.
+- A sketch that prints to the same port itself should call `console.finishTelemetry()` first, for the same reason. Legacy2021Hardware does, before its calibration messages.
 - Replies, the banner and `watch` lines share the port with the stream: a program should treat only lines that start with `{` as telemetry.
 - `t` is an unsigned 32-bit count of milliseconds: it wraps to 0 after about 49.7 days of uptime.
 - [CONTRIBUTING](../CONTRIBUTING.md#reporting-a-bug) asks for a few seconds of `stream 100` with a bug report.

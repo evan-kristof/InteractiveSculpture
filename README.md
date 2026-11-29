@@ -22,7 +22,7 @@
 - **Sound.** Creaks that follow the *change* of load, a groan near the limit, a crack for rupture, a crunch for buckling, a crash, a chime when it heals. On a buzzer, or as samples on a DFPlayer Mini; the sample pack is in the repository.
 - **Written for the boards you have.** One library for classic AVR boards (Uno, Nano, Mega, Leonardo), the Nano Every, Uno R4, SAMD, nRF52, ESP32, ESP8266, RP2040, Teensy 4 and STM32. Default pins live in one header; the little code that depends on a board's Arduino core is in the Arduino glue.
 - **Built to be left alone.** No `delay()`, no waiting for a sensor, and the telemetry stream never waits for the serial port. An unplugged load cell is detected and shown, not hung on. Calibration is per cell and survives power cycles, except on the SAMD and mbed boards, which have no EEPROM. No heap.
-- **Tested.** 162 unit test cases on the desktop, built with GCC and with Clang; a parity check that runs the AVR build in a simulator and compares it line by line with the desktop build; a check of the AVR timer code in the same simulator; and a CI workflow, not yet run, that compiles the examples for 18 boards.
+- **Tested.** 166 unit test cases on the desktop, built with GCC and with Clang; a parity check that runs the AVR build in a simulator and compares it line by line with the desktop build; a check of the AVR timer code in the same simulator; and a CI workflow, not yet run, that compiles the examples for 18 boards.
 
 ## Status
 
@@ -30,7 +30,7 @@ Version 3 is a rewrite of the 2020 and 2021 capstone sketches. Read this before 
 
 | Verified | How |
 |---|---|
-| Logic (solver, failure state machine, light and sound engines, HX711 driver, console, settings) | 162 host test cases (7004 checks), and the 27 truss and solver cases again with the solver built as on 2 KB boards (207 checks). All pass with GCC 13 under AddressSanitizer and UBSan, and with Clang 18 without them. Both builds of the library use `-Werror`. |
+| Logic (solver, failure state machine, light and sound engines, HX711 driver, console, settings) | 166 host test cases (7137 checks), and the 27 truss and solver cases again with the solver built as on 2 KB boards (207 checks). All pass with GCC 13 under AddressSanitizer and UBSan, and with Clang 18 without them. Both builds of the library use `-Werror`. |
 | AVR builds: Uno, Nano, Mega, Leonardo | compiled locally with avr-gcc 7.3.0; sizes in [BOARDS.md](docs/BOARDS.md) |
 | AVR arithmetic agrees with desktop | the test program runs on a simulated ATmega2560 (simavr) with identical output |
 | AVR timers: the buzzer on Timer 1, `millis()` on a Mega with a long strip | measured on a simulated Uno and Mega (simavr) |

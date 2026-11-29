@@ -21,13 +21,13 @@ Both are `AudioSink`s and can be swapped without touching the rest of a sketch. 
 
 | Board | Buzzer pin in the board profile | The tone is made by |
 |---|---|---|
-| ATmega328P or 168 (Uno, Nano, Pro Mini), ATmega32U4 (Leonardo, Micro) | 9 | Timer 1, in hardware |
+| ATmega328P or 168 (Uno, Nano, Pro Mini), ATmega32U4 (Leonardo, Micro; not a Teensy 2.0, whose pins are numbered differently) | 9 | Timer 1, in hardware |
 | ATmega2560 or 1280 (Mega) | 11 | Timer 1, in hardware |
 | any other board or pin, or with `ITRUSS_BUZZER_USE_TONE` defined | see [Board families](BOARDS.md#board-families) | `tone()`; on the AVR boards above that is Timer 2, or Timer 3 on a Leonardo or Micro |
 
-On Timer 1's own output pin the timer makes the square wave by itself, and no interrupt routine is involved. The tone therefore stays clean while the LED strip is being written, which on an AVR holds interrupts off for 30 µs per LED, and the sketch is smaller than with `tone()`: by 1060 bytes for ClassicTriangle on an Uno and 1550 bytes for PrattBridge on a Mega (avr-gcc 7.3.0 with the Arduino IDE's flags).
+On Timer 1's own output pin the timer makes the square wave by itself, and no interrupt routine is involved. The tone therefore stays clean while the LED strip is being written, which on an AVR holds interrupts off for 30 µs per LED, and the sketch is smaller than with `tone()`: by 1044 bytes for ClassicTriangle on an Uno and 1534 bytes for PrattBridge on a Mega (avr-gcc 7.3.0 with the Arduino IDE's flags).
 
-The timer is borrowed only while a tone sounds. It is put back as it was found whenever the buzzer falls silent: in the rests within a sound, and when the sound ends. While it is borrowed, it does nothing else:
+The timer is borrowed only while a tone sounds. It is put back as it was found, with its counter at 0, whenever the buzzer falls silent: in the rests within a sound, and when the sound ends. While it is borrowed, it does nothing else:
 
 | Board | While a tone sounds, `analogWrite()` stops on | The Servo library |
 |---|---|---|

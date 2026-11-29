@@ -116,7 +116,7 @@ The driver groups channels by clock pin, so a clock list with repeated entries (
 | Pull-up | The data pins are configured with the internal pull-up, so an unplugged amplifier reads as "never ready" instead of as noise. | `Hx711Bank::begin` |
 | Start-up | The first conversions after `begin()` or `powerUp()` are read and thrown away while the amplifier settles: 2 at channel A, gain 128; 5 at gain 64 or 32, because the very first result is still measured at the power-on setting and the datasheet allows four conversion periods to settle after a change of input. | `Hx711Bank::begin`, `powerUp` |
 | Timeout | A channel that delivers nothing for 600 ms is reported as timed out and its cell marked missing; the rest of the sculpture keeps running. Change it with `cells.bank().setTimeoutMs(1000);` | `Hx711Bank::setTimeoutMs` |
-| Late amplifier | Before a channel has started delivering, it is waited for up to the timeout, so that a chip still settling after power-up is not called late. Once it has started, a channel more than 250 ms late (two and a half periods at 10 samples per second) is no longer waited for. A late or timed-out channel counts again only after 3 conversions in a row, each less than 250 ms after the last. | `Hx711Bank::poll`, `readGroup` |
+| Late amplifier | Before a channel has started delivering, it is waited for up to the timeout, so that a chip still settling after power-up is not called late. Once it has started, a channel more than 250 ms late (two and a half periods at 10 samples per second) is no longer waited for. A late or timed-out channel counts again only after 3 conversions in a row (5 at gain 64 or 32: an amplifier that lost power starts again at channel A, gain 128, and has to settle as after power-up), each less than 250 ms after the last. | `Hx711Bank::poll`, `readGroup` |
 | Blocking | None. `poll()` returns immediately whether or not data is ready. | `Hx711Bank::poll` |
 | Clocking | 24 pulses shift out the result, then 1, 2 or 3 more select the gain for the next conversion. Each pulse is 1 microsecond high inside a critical section (interrupts off), then 1 microsecond low. On the ESP32 family the critical section is a FreeRTOS one (`portENTER_CRITICAL`): before version 2 of the ESP32 core `noInterrupts()` did nothing. | `Hx711Bank::pulse`, `readGroup`, `ArduinoHal::enterCritical` |
 | Power-down safety | The HX711 powers down if the clock stays high for more than 60 microseconds. Because interrupts are off only during the 1 microsecond high time, an interrupt cannot stretch a pulse that far. | `Hx711Bank.h` |
@@ -229,7 +229,7 @@ Add the board, the amplifiers and the sound module to the LED budget when choosi
   estimate = (sum of all channel values, 0..255 each) × milliampsPerChannel / 255  +  1 mA per pixel
 ```
 
-after brightness and gamma have been applied. If the estimate is over budget, the whole frame is scaled down to fit before it is sent, so a full-white flash cannot brown out the supply. The estimate of the last frame is available as `sculpture.lights().lastMilliamps()`.
+after brightness and gamma have been applied. If the estimate is over budget, the whole frame is scaled down to fit before it is sent, so a full-white flash cannot brown out the supply. The scale comes down at once and goes back up over a few tenths of a second, so that the rest of the strip does not flash along with one member's white flash. The estimate of the last frame is available as `sculpture.lights().lastMilliamps()`.
 
 Set `maxMilliamps` to what the supply can spare for the LEDs, not to its rating. It can also be changed from the [serial console](SERIAL_CONSOLE.md) with `power <mA>` and stored with `save`; a stored budget then replaces the one in the sketch at power-up. Only a sketch with lights stores a budget: the [`Calibration`](../examples/Calibration/Calibration.ino) sketch stores the calibration and leaves the budget as it was ([CALIBRATION.md](CALIBRATION.md#what-loading-replaces)).
 
@@ -289,11 +289,11 @@ sculpture.attachAudio(&buzzer);
 
 | Board | Buzzer pin | Tone made by |
 |---|---|---|
-| Uno, Nano, Pro Mini (ATmega328P, ATmega168), Leonardo, Micro (ATmega32U4) | 9 (the default) | Timer 1, in hardware |
+| Uno, Nano, Pro Mini (ATmega328P, ATmega168), Leonardo, Micro (ATmega32U4; not a Teensy 2.0, whose pins are numbered differently) | 9 (the default) | Timer 1, in hardware |
 | Mega (ATmega2560, ATmega1280) | 11 (the default) | Timer 1, in hardware |
 | any other pin, any other board | | `tone()` |
 
-Pins 9 and 11 are Timer 1's output A on those chips. There the timer makes the square wave by itself (fast PWM, mode 15, toggling its output, prescaler 8), with no interrupt routine, so the tone stays clean while the LED strip is being written, and the sketch is 1 to 1.5 KB smaller than with `tone()` (measured with ClassicTriangle: 1060 B on an Uno, 1172 B on a Leonardo, 1550 B on a Mega). The timer is borrowed for each tone and put back as it was when the tone stops: in the rests between notes and when the sound ends. While a tone sounds:
+Pins 9 and 11 are Timer 1's output A on those chips. There the timer makes the square wave by itself (fast PWM, mode 15, toggling its output, prescaler 8), with no interrupt routine, so the tone stays clean while the LED strip is being written, and the sketch is 1 to 1.5 KB smaller than with `tone()` (measured with ClassicTriangle: 1044 B on an Uno, 1156 B on a Leonardo, 1534 B on a Mega). The timer is borrowed for each tone and put back as it was when the tone stops, with its counter at 0 (a count left above 255 would hold up the core's 8-bit PWM on the timer's other pin for up to a quarter of a second): in the rests between notes and when the sound ends. While a tone sounds:
 
 - `analogWrite()` stops on the other pin that takes its PWM from Timer 1: pin 10 on an Uno, Nano or Leonardo, pin 12 on a Mega. Timer 1's third output, on pin 13 of a Mega (and pin 11 of a Leonardo), stops too, but the AVR core drives `analogWrite()` on that pin from Timer 0, which carries on.
 - On an Uno, Nano or Leonardo the Servo library cannot be used alongside: it takes Timer 1 there. On a Mega it uses Timer 5 for its first 12 servos and Timer 1 only from the 13th.

@@ -14,12 +14,14 @@ Which boards the library supports, what the board profile sets for each, which e
 | `"megaAVR"` | `ARDUINO_ARCH_MEGAAVR` | 6 | 9 | 7 | 2 | 3, 4, 5, A0, A1, A2 | 5 V | big | Nano Every | big |
 | `"Uno R4"` | `ARDUINO_ARCH_RENESAS` | 6 | 9 | 7 | 2 | 3, 4, 5, A0, A1, A2 | 5 V | big | Uno R4 Minima, Uno R4 WiFi | big |
 | `"SAMD21"` | `ARDUINO_ARCH_SAMD` | 6 | 9 | 7 | 2 | 3, 4, 5, A0, A1, A2 | 3.3 V | big | Nano 33 IoT, MKR Zero | big |
-| `"Teensy"` | `TEENSYDUINO` | 6 | 9 | 7 | 2 | 3, 4, 5, A0, A1, A2 | 3.3 V | big | Teensy 4.0 | big |
+| `"Teensy 2.0"` | `TEENSYDUINO` and `__AVR__` (Teensy 2.0, Teensy++ 2.0) | 6 | 9, through `tone()` | 7 | 2 | 3, 4, 5, A0, A1, A2 | 5 V | small (Teensy++ 2.0: big) | | |
+| `"Teensy"` | `TEENSYDUINO`, any other Teensy | 6 | 9 | 7 | 2 | 3, 4, 5, A0, A1, A2 | 3.3 V | big | Teensy 4.0 | big |
 | `"STM32"` | `ARDUINO_ARCH_STM32` | 6 | 9 | 7 | 2 | 3, 4, 5, A0, A1, A2 | 3.3 V | big | Nucleo-64 F411RE | big |
 | `"nRF52 / mbed"` | `ARDUINO_ARCH_MBED`, `ARDUINO_ARCH_NRF52` or `ARDUINO_ARCH_NRF52840` | 6 | 9 | 7 | 2 | 3, 4, 5, A0, A1, A2 | 3.3 V | big | Nano 33 BLE (nRF52840, mbed) | big |
-| `"ESP32"` | `ARDUINO_ARCH_ESP32` | 13 | 25 | 27 | 18 | 19, 23, 32, 33, 26, 14 | 3.3 V | big | ESP32 DevKit | big |
+| `"ESP32"` | `ARDUINO_ARCH_ESP32` and `CONFIG_IDF_TARGET_ESP32` | 13 | 25 | 27 | 18 | 19, 23, 32, 33, 26, 14 | 3.3 V | big | ESP32 DevKit | big |
 | `"ESP32-S3"` | `ARDUINO_ARCH_ESP32` and `CONFIG_IDF_TARGET_ESP32S3` | 4 | 5 | 6 | 7 | 15, 16, 17, 18, 10, 11 | 3.3 V | big | ESP32-S3 DevKit | big |
 | `"ESP32-C3"` | `ARDUINO_ARCH_ESP32` and `CONFIG_IDF_TARGET_ESP32C3` | 10 | 3 | 9 | 4 | 5, 6, 7, 0, 1 (five cells at most) | 3.3 V | big | ESP32-C3 DevKit | big |
+| `"ESP32 (other)"` | `ARDUINO_ARCH_ESP32`, any other chip (ESP32-S2, C6, H2, P4 ...) | none: the sketch names its pins, or the build stops with a message | | | | | 3.3 V | big | | |
 | `"ESP8266"` | `ARDUINO_ARCH_ESP8266` | 14 | 12 | 0 | 16 | 4, 5, 13 (three cells at most) | 3.3 V | big | NodeMCU | small |
 | `"RP2040"` | `ARDUINO_ARCH_RP2040` | 16 | 17 | 18 | 2 | 6, 7, 8, 9, 10, 11 | 3.3 V | big | Pico (Earle Philhower core), Pico (Arduino mbed core) | big |
 | `"Arduino"` | none of the above | 6 | 9 | 7 | 2 | 3, 4, 5, A0, A1, A2 | 3.3 V | big | | |
@@ -47,7 +49,7 @@ Board-specific notes on the default pins:
 | big | the small set plus `PrattBridge` | the other 13 boards |
 | all | every sketch in `examples/`, including `Legacy2021Hardware` | Mega 2560 |
 
-`TwoCellTriangle` is left out of the lean set because it does not fit: it needs 31152 B of flash on an Uno or Nano, 432 bytes more than a Nano leaves for sketches, and on a Leonardo it is 34156 B, 5484 bytes more than the 28672 B there ([Measured sizes](#measured-sizes)).
+`TwoCellTriangle` is left out of the lean set because it does not fit: it needs 31434 B of flash on an Uno or Nano, 714 bytes more than a Nano leaves for sketches, and on a Leonardo it is 34438 B, 5766 bytes more than the 28672 B there ([Measured sizes](#measured-sizes)).
 
 The workflow also builds seven option variants:
 
@@ -72,7 +74,7 @@ It builds `SimulatedDemo` through PlatformIO for `uno`, `megaatmega2560`, `esp32
 | `PrattBridge` | refuses to build | builds |
 | `Minimal`, `Calibration`, `SelfTest` | the same on every board | |
 
-A Leonardo or Micro has 28 KB (28672 B) of flash for the sketch: its bootloader takes 4 KB of the chip's 32 KB. Its USB code takes 2 to 3 KB of those 28, so a sketch is 2 to 3 KB bigger there than on an Uno ([Measured sizes](#measured-sizes)). `ClassicTriangle` therefore does without stored settings there: `USE_SETTINGS` defaults to 0 on an ATmega32U4 without the console. Reading them back costs about 670 bytes (666 B, on an Uno and on a Leonardo alike); with it the sketch is 28632 B, 40 bytes under the limit, too close for a toolchain that may come out a few hundred bytes different. Copy the scales that the [Calibration](../examples/Calibration/Calibration.ino) sketch's `status` shows into the sketch instead ([CALIBRATION.md](CALIBRATION.md#boards-without-eeprom)).
+A Leonardo or Micro has 28 KB (28672 B) of flash for the sketch: its bootloader takes 4 KB of the chip's 32 KB. Its USB code takes 2 to 3 KB of those 28, so a sketch is 2 to 3 KB bigger there than on an Uno ([Measured sizes](#measured-sizes)). `ClassicTriangle` therefore does without stored settings there: `USE_SETTINGS` defaults to 0 on an ATmega32U4 without the console. Reading them back costs about 670 bytes (666 B, on an Uno and on a Leonardo alike); with it the sketch is 28944 B, 272 bytes more than there is room for. Copy the scales that the [Calibration](../examples/Calibration/Calibration.ino) sketch's `status` shows into the sketch instead ([CALIBRATION.md](CALIBRATION.md#boards-without-eeprom)).
 
 `PrattBridge` stops the build on small boards with:
 
@@ -110,7 +112,7 @@ itruss::presets::pratt(sculpture.truss(), 6, 0.30f, 0.30f, true);
 for (uint8_t i = 0; i < 5; ++i) sculpture.addLoadSensor(i);
 ```
 
-The triangle in model mode (`TwoCellTriangle`) still fits an Uno, at 96 % of its flash, but not a Nano or a Leonardo. The 23-member bridge does not fit in 2 KB of RAM: on a Mega `PrattBridge` uses 4276 of 8192 bytes of static RAM.
+The triangle in model mode (`TwoCellTriangle`) still fits an Uno, at 97 % of its flash, but not a Nano or a Leonardo. The 23-member bridge does not fit in 2 KB of RAM: on a Mega `PrattBridge` uses 4281 of 8192 bytes of static RAM.
 
 On AVR boards with less than 4 KB of RAM (Uno, Nano, Leonardo, Micro) the solver is built without pivoting: `ITRUSS_SOLVER_PIVOTING` defaults to 0 there and to 1 everywhere else ([`TrussSolver.h`](../src/itruss/core/TrussSolver.h)). That saves about 520 bytes of flash (measured: 520 B with `TwoCellTriangle` on an Uno and on a Mega, 526 B with `PrattBridge` on a Mega). Pivoting is what lets 32-bit floats tell a mechanism from a structure once a truss has more than about a dozen joints. On the trusses that fit in 2 KB of RAM the plain factorisation gives the right verdict: the host tests build the solver that way too and check every case of the mechanism test on the presets up to 8 panels (17 joints), far more than such a board can hold.
 
@@ -124,12 +126,12 @@ Flash and static RAM of the example sketches, built with Debian's avr-gcc 7.3.0 
 
 | Sketch | Flash | Static RAM |
 |---|---|---|
-| `Minimal` | 24262 B (75 %) | 1020 B (49 %) |
-| `ClassicTriangle` | 25628 B (79 %) | 1051 B (51 %) |
-| `TwoCellTriangle` | 31152 B (96 %) | 1024 B (50 %) |
-| `SimulatedDemo` | 22966 B (71 %) | 753 B (36 %) |
-| `Calibration` | 20724 B (64 %) | 675 B (32 %) |
-| `SelfTest` | 13450 B (41 %) | 624 B (30 %) |
+| `Minimal` | 24500 B (75 %) | 1025 B (50 %) |
+| `ClassicTriangle` | 25940 B (80 %) | 1056 B (51 %) |
+| `TwoCellTriangle` | 31434 B (97 %) | 1029 B (50 %) |
+| `SimulatedDemo` | 23298 B (72 %) | 758 B (37 %) |
+| `Calibration` | 20746 B (64 %) | 675 B (32 %) |
+| `SelfTest` | 13514 B (41 %) | 624 B (30 %) |
 | `PrattBridge`, `Legacy2021Hardware` | stop the build with their `#error` message | |
 
 On an Uno, `ClassicTriangle` and `TwoCellTriangle` are built without the console (`USE_CONSOLE` is 0 on small boards); `ClassicTriangle` keeps its stored settings.
@@ -140,25 +142,25 @@ The Nano has the Uno's chip, so the sketches are the same size, but its bootload
 
 | Sketch | Flash | Static RAM |
 |---|---|---|
-| `Minimal` | 24262 B (78 %) | 1020 B (49 %) |
-| `ClassicTriangle` | 25628 B (83 %) | 1051 B (51 %) |
-| `TwoCellTriangle` | does not fit: 31152 B, 432 bytes over | |
-| `SimulatedDemo` | 22966 B (74 %) | 753 B (36 %) |
-| `Calibration` | 20724 B (67 %) | 675 B (32 %) |
-| `SelfTest` | 13450 B (43 %) | 624 B (30 %) |
+| `Minimal` | 24500 B (79 %) | 1025 B (50 %) |
+| `ClassicTriangle` | 25940 B (84 %) | 1056 B (51 %) |
+| `TwoCellTriangle` | does not fit: 31434 B, 714 bytes over | |
+| `SimulatedDemo` | 23298 B (75 %) | 758 B (37 %) |
+| `Calibration` | 20746 B (67 %) | 675 B (32 %) |
+| `SelfTest` | 13514 B (43 %) | 624 B (30 %) |
 
 ### Arduino Leonardo and Micro (ATmega32U4, 28672 B flash for sketches, 2560 B RAM)
 
 | Sketch | Flash | Static RAM |
 |---|---|---|
-| `Minimal` | 27266 B (95 %) | 1158 B (45 %) |
-| `ClassicTriangle` | 27966 B (97 %) | 1173 B (45 %) |
-| `TwoCellTriangle` | does not fit: 34156 B, 5484 bytes over | |
-| `SimulatedDemo` | 25970 B (90 %) | 891 B (34 %) |
-| `Calibration` | 22952 B (80 %) | 640 B (25 %) |
-| `SelfTest` | 15490 B (54 %) | 589 B (23 %) |
+| `Minimal` | 27504 B (95 %) | 1163 B (45 %) |
+| `ClassicTriangle` | 28278 B (98 %) | 1178 B (46 %) |
+| `TwoCellTriangle` | does not fit: 34438 B, 5766 bytes over | |
+| `SimulatedDemo` | 26302 B (91 %) | 896 B (35 %) |
+| `Calibration` | 22974 B (80 %) | 640 B (25 %) |
+| `SelfTest` | 15554 B (54 %) | 589 B (23 %) |
 
-For `TwoCellTriangle` the linker reports "overflowed by 1388 bytes": that is measured against the chip's whole 32768 B, not against the 28672 B the bootloader leaves for the sketch.
+For `TwoCellTriangle` the linker reports "overflowed by 1670 bytes": that is measured against the chip's whole 32768 B, not against the 28672 B the bootloader leaves for the sketch.
 
 A sketch is 2 to 3 KB bigger here than on an Uno (compare `Minimal`, `SimulatedDemo`, `Calibration` and `SelfTest`): that is the USB code. `ClassicTriangle` is built without stored settings here (`USE_SETTINGS` 0), so its figure is not comparable with the Uno's.
 
@@ -168,14 +170,14 @@ The Nano and the Leonardo therefore build the lean set of examples: `Minimal`, `
 
 | Sketch | Flash | Static RAM |
 |---|---|---|
-| `Minimal` | 25220 B (9 %) | 1020 B (12 %) |
-| `ClassicTriangle` | 39194 B (15 %) | 1392 B (16 %) |
-| `TwoCellTriangle` | 46028 B (18 %) | 1381 B (16 %) |
-| `SimulatedDemo` (Pratt bridge) | 30946 B (12 %) | 3425 B (41 %) |
-| `PrattBridge` | 48524 B (19 %) | 4276 B (52 %) |
-| `Legacy2021Hardware` | 50674 B (19 %) | 1691 B (20 %) |
-| `Calibration` | 21522 B (8 %) | 675 B (8 %) |
-| `SelfTest` | 14252 B (5 %) | 624 B (7 %) |
+| `Minimal` | 25458 B (10 %) | 1025 B (12 %) |
+| `ClassicTriangle` | 39496 B (15 %) | 1397 B (17 %) |
+| `TwoCellTriangle` | 46342 B (18 %) | 1386 B (16 %) |
+| `SimulatedDemo` (Pratt bridge) | 31318 B (12 %) | 3430 B (41 %) |
+| `PrattBridge` | 48824 B (19 %) | 4281 B (52 %) |
+| `Legacy2021Hardware` | 50928 B (20 %) | 1696 B (20 %) |
+| `Calibration` | 21544 B (8 %) | 675 B (8 %) |
+| `SelfTest` | 14316 B (5 %) | 624 B (7 %) |
 
 On the Mega, `ClassicTriangle` and `TwoCellTriangle` include the serial console and stored settings.
 
@@ -185,15 +187,15 @@ No sizes are given here for the other boards: they have not been measured.
 
 On a small board:
 
-1. **Use direct mode.** `DirectSculpture` leaves the solver out of the build. On an Uno, `ClassicTriangle` (direct, 3 cells) is 25628 B; `TwoCellTriangle` (model, 2 cells) is 31152 B.
-2. **Leave out the serial console.** It needs about 12 KB of flash in `ClassicTriangle` and 13 KB in `TwoCellTriangle` (measured on a Mega: `ClassicTriangle` is 39194 B with it and 26598 B without, `TwoCellTriangle` 46028 B and 32638 B). It is already off by default on small boards; on a big board you can turn it off with `USE_CONSOLE=0`, either by editing the `#define` in the sketch or as a build flag:
+1. **Use direct mode.** `DirectSculpture` leaves the solver out of the build. On an Uno, `ClassicTriangle` (direct, 3 cells) is 25940 B; `TwoCellTriangle` (model, 2 cells) is 31434 B.
+2. **Leave out the serial console.** It needs about 12 KB of flash in `ClassicTriangle` and 13 KB in `TwoCellTriangle` (measured on a Mega: `ClassicTriangle` is 39496 B with it and 26910 B without, `TwoCellTriangle` 46342 B and 32920 B). It is already off by default on small boards; on a big board you can turn it off with `USE_CONSOLE=0`, either by editing the `#define` in the sketch or as a build flag:
 
    ```bash
    arduino-cli compile --fqbn arduino:avr:mega --build-property "compiler.cpp.extra_flags=-DUSE_CONSOLE=0" examples/ClassicTriangle
    ```
 
 3. **Leave out the stored settings.** In `ClassicTriangle`, `USE_SETTINGS=0` drops the code that reads the record back: about 670 bytes (666 B on an Uno or a Leonardo). It is the default on a Leonardo or Micro without the console.
-4. **Keep the buzzer on Timer 1's pin** (9 on an Uno, Nano, Leonardo or Micro). `Buzzer<9>` makes the tone with the timer and is smaller than `tone()`, which `ITRUSS_BUZZER_USE_TONE` or any other pin brings in: by 1060 B on an Uno or Nano and 1172 B on a Leonardo ([WIRING.md](WIRING.md#buzzer)).
+4. **Keep the buzzer on Timer 1's pin** (9 on an Uno, Nano, Leonardo or Micro). `Buzzer<9>` makes the tone with the timer and is smaller than `tone()`, which `ITRUSS_BUZZER_USE_TONE` or any other pin brings in: by 1044 B on an Uno or Nano and 1156 B on a Leonardo ([WIRING.md](WIRING.md#buzzer)).
 
 In model mode the solver is built without pivoting on these boards, which saves about 520 bytes by itself ([above](#direct-mode-and-model-mode)).
 
@@ -219,7 +221,9 @@ Each HX711 clock pulse is 1 microsecond high inside a critical section, because 
 
 ### STM32: saving settings
 
-The STM32 core keeps its EEPROM in flash, and its `EEPROM.write()` erases and rewrites a whole flash sector for every byte. `BoardStorage` uses the core's buffered calls instead: `save()` collects the record in RAM, and the sector is erased once, when the record is committed at the end of `save()`. The commit then reads the flash back into the RAM copy, so the check that `save()` makes afterwards reads what the flash really holds.
+Most STM32 chips have no EEPROM: the core keeps it in flash, and its `EEPROM.write()` erases and rewrites a whole flash sector for every byte. `BoardStorage` uses the core's buffered calls instead: `save()` collects the record in RAM, and the sector is erased once, when the record is committed at the end of `save()`. The commit then reads the flash back into the RAM copy, so the check that `save()` makes afterwards reads what the flash really holds.
+
+The STM32L0 and L1 chips have a real data EEPROM (their headers define `DATA_EEPROM_BASE`), and the core has no buffered calls for them. There `BoardStorage` writes byte by byte, as on an AVR. Neither path has been compiled with the real core yet (see [What has and has not been verified](#what-has-and-has-not-been-verified)).
 
 ### ESP8266: long loops
 
@@ -269,7 +273,7 @@ Settings are kept in EEPROM where the core has an EEPROM library; [`Peripherals.
 
 | Verified | How |
 |---|---|
-| The library's logic: solver, failure state machine, light and sound engines, HX711 driver, console, settings | 162 host test cases (7004 checks), and the 27 truss test cases again (207 checks) with the solver built as on 2 KB boards, 0 failures. Built with GCC 13 and with Clang 18, the library with strict warnings and `-Werror`; the GCC build runs under AddressSanitizer and UBSan |
+| The library's logic: solver, failure state machine, light and sound engines, HX711 driver, console, settings | 166 host test cases (7137 checks), and the 27 truss test cases again (207 checks) with the solver built as on 2 KB boards, 0 failures. Built with GCC 13 and with Clang 18, the library with strict warnings and `-Werror`; the GCC build runs under AddressSanitizer and UBSan |
 | AVR builds for Uno, Nano, Mega and Leonardo | compiled locally with avr-gcc; the sizes above are from those builds |
 | AVR arithmetic matches the desktop | the test program runs on a simulated ATmega2560 (simavr), and its output matches the desktop build: integers exactly, decimals to within 1.5 units of the last printed digit |
 | The buzzer on Timer 1, and `millis()` on a Mega with a long strip | [`extras/avr-timers`](../extras/avr-timers/run.py) runs on a simulated Uno and Mega (simavr): the pitch is right with interrupts off, the timer is put back, and `millis()` keeps time ([Interrupts and timing](#interrupts-and-timing)) |

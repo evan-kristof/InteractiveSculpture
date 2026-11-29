@@ -2,7 +2,7 @@
 
 A checklist for bringing up a new build, one subsystem at a time. Each step proves one thing before the next step depends on it, so when something does not work you know where to look.
 
-Version 3 of the firmware has not yet been run on a physical sculpture: no real load cells, LED strip, DFPlayer or LCD have been connected to it. What is verified is the logic (162 host test cases, built with GCC and with Clang, the library with `-Werror`, the GCC build run under AddressSanitizer and UBSan), the AVR builds for Uno, Nano, Mega and Leonardo, the same test program on a simulated ATmega2560 with output matching the desktop build, the Timer 1 buzzer on a simulated Uno and Mega and `millis()` on a simulated Mega, and the whole chain running as WebAssembly in the [simulator](SIMULATOR.md). Boards other than these four AVR boards exist only as CI builds that had not run at the time of writing: treat them as "should build" ([BOARDS.md](BOARDS.md#what-has-and-has-not-been-verified)). This procedure is how to find out what the real hardware does. Please report the result with the [hardware report](../.github/ISSUE_TEMPLATE/hardware_report.md) template, good or bad.
+Version 3 of the firmware has not yet been run on a physical sculpture: no real load cells, LED strip, DFPlayer or LCD have been connected to it. What is verified is the logic (166 host test cases, built with GCC and with Clang, the library with `-Werror`, the GCC build run under AddressSanitizer and UBSan), the AVR builds for Uno, Nano, Mega and Leonardo, the same test program on a simulated ATmega2560 with output matching the desktop build, the Timer 1 buzzer on a simulated Uno and Mega and `millis()` on a simulated Mega, and the whole chain running as WebAssembly in the [simulator](SIMULATOR.md). Boards other than these four AVR boards exist only as CI builds that had not run at the time of writing: treat them as "should build" ([BOARDS.md](BOARDS.md#what-has-and-has-not-been-verified)). This procedure is how to find out what the real hardware does. Please report the result with the [hardware report](../.github/ISSUE_TEMPLATE/hardware_report.md) template, good or bad.
 
 ## Before you start
 
@@ -79,7 +79,7 @@ Proves: every effect works on your LEDs and buzzer, at full brightness, with no 
    - On the triangle each step loads one member, with a quarter of the opposite force in the other two, and alternates between pulling and pushing: tension red to orange, compression blue to cyan in the default palette.
    - Above 30 % of a member's capacity the buzzer starts to tick (creaks).
    - At 82 %, 96 % and 74 % the loaded member pulses slowly (warning, from 70 %) with the warning sound; at 96 % it turns near-white, and a few of its LEDs light up a little brighter now and then (critical, from 90 %; a member with fewer than eight LEDs gets none).
-   - The sixth step goes past the limit: the member snaps (a white flash, the light recoils from the break and leaves embers). On the triangle that step is a push, so it buckles, with the buckle sound, and one snap is a collapse: two white flashes over red, then a steady red glow that goes dark member by member, spreading out from the failure, and the collapse sound.
+   - The sixth step goes past the limit: the member snaps (a white flash, the light recoils from the break and leaves embers). On the triangle that step is a push, so it buckles, with the buckle sound, and one snap is a collapse: one white flash, then a steady red glow that goes dark member by member, spreading out from the failure, and the collapse sound.
    - After the load is gone, 2.5 s of quiet (and at least 2.5 s of wreckage), then the heal: a bright seam runs along the broken members (after a collapse, every member) for 1.5 s with a rising run of notes.
    - On the bridge the load points take turns. When a member snaps the load visibly moves to its neighbours; the cross-braced centre panels can lose a diagonal without collapsing.
 
@@ -221,7 +221,7 @@ Trigger the bright effects and read the meter:
 
 The console's `status` prints the estimate for the last frame (`leds 1500mA`). When the limiter is working it shows exactly the budget.
 
-The flashes are short (the two white flashes of a collapse come within its first 320 ms), so a slow meter may show less than the peak; a board that resets, or white turning yellow or orange towards the far end of the strip, is the more reliable sign of a supply at its limit. If the meter reads more than the estimate, lower the budget with `power <mA>` (and `save`), or raise `sculpture.lights().config().milliampsPerChannel` in the sketch.
+The flashes are short (the white flash of a collapse lasts 120 ms), so a slow meter may show less than the peak; a board that resets, or white turning yellow or orange towards the far end of the strip, is the more reliable sign of a supply at its limit. If the meter reads more than the estimate, lower the budget with `power <mA>` (and `save`), or raise `sculpture.lights().config().milliampsPerChannel` in the sketch.
 
 ## Step 7: soak run
 

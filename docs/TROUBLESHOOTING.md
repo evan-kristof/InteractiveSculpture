@@ -133,22 +133,22 @@ Measured with avr-gcc 7.3.0 and the official core's flags; the Arduino IDE's own
 
 | Sketch | Uno (32256 B) | Nano (30720 B) | Leonardo / Micro (28672 B) |
 |---|---|---|---|
-| Minimal | 24262 B, 75 % | 78 % | 27266 B, 95 % |
-| ClassicTriangle | 25628 B, 79 % | 83 % | 27966 B, 97 % (without stored settings) |
-| TwoCellTriangle | 31152 B, 96 % | does not fit: 432 bytes over | does not fit: 34156 B, 5484 bytes over |
-| SimulatedDemo | 22966 B, 71 % | 74 % | 25970 B, 90 % |
-| Calibration | 20724 B, 64 % | 67 % | 22952 B, 80 % |
-| SelfTest | 13450 B, 41 % | 43 % | 15490 B, 54 % |
+| Minimal | 24500 B, 75 % | 79 % | 27504 B, 95 % |
+| ClassicTriangle | 25940 B, 80 % | 84 % | 28278 B, 98 % (without stored settings) |
+| TwoCellTriangle | 31434 B, 97 % | does not fit: 714 bytes over | does not fit: 34438 B, 5766 bytes over |
+| SimulatedDemo | 23298 B, 72 % | 75 % | 26302 B, 91 % |
+| Calibration | 20746 B, 64 % | 67 % | 22974 B, 80 % |
+| SelfTest | 13514 B, 41 % | 43 % | 15554 B, 54 % |
 
 The Nano and the Leonardo therefore take the lean set of examples (all of the above but TwoCellTriangle); the Uno takes TwoCellTriangle as well.
 
 | Problem | Fix |
 |---|---|
-| TwoCellTriangle on a Nano, Leonardo or Micro | Model mode needs the solver: 31152 B on an Uno or Nano, 432 bytes more than a Nano leaves for sketches, and 34156 B on a Leonardo, 5484 bytes more than it has room for. Use direct mode (ClassicTriangle, with a cell in every member), an Uno, or a bigger board. |
-| ClassicTriangle on a Leonardo or Micro, close to full | It already leaves out stored settings there (`USE_SETTINGS` 0), and fits with 706 bytes to spare. Keep the buzzer on Timer 1: with `ITRUSS_BUZZER_USE_TONE` the sketch is 29138 B, 466 bytes too big. Calibrate with the Calibration sketch and copy the scales into the sketch ([CALIBRATION.md](CALIBRATION.md#boards-without-eeprom)); keep additions small, or use an Uno. |
-| A sketch of your own on an Uno, Nano or Leonardo | Direct mode (`DirectSculpture`) leaves the solver out entirely. The console needs about 12 to 13 KB of flash: keep `USE_CONSOLE` at 0, which is already the default on Uno, Nano and Leonardo (`ITRUSS_BOARD_BIG` 0), and calibrate with the separate Calibration sketch. Keep the buzzer on pin 9 with `Buzzer<9>`: Timer 1 makes the tone, with 1060 bytes less flash than `tone()` on an Uno and 1172 on a Leonardo. Reading stored settings back costs about 670 bytes in ClassicTriangle ([BOARDS.md](BOARDS.md#saving-flash)). |
+| TwoCellTriangle on a Nano, Leonardo or Micro | Model mode needs the solver: 31434 B on an Uno or Nano, 714 bytes more than a Nano leaves for sketches, and 34438 B on a Leonardo, 5766 bytes more than it has room for. Use direct mode (ClassicTriangle, with a cell in every member), an Uno, or a bigger board. |
+| ClassicTriangle on a Leonardo or Micro, close to full | It already leaves out stored settings there (`USE_SETTINGS` 0), and fits with 394 bytes to spare. Keep the buzzer on Timer 1: with `ITRUSS_BUZZER_USE_TONE` the sketch is 29434 B, 762 bytes too big. Calibrate with the Calibration sketch and copy the scales into the sketch ([CALIBRATION.md](CALIBRATION.md#boards-without-eeprom)); keep additions small, or use an Uno. |
+| A sketch of your own on an Uno, Nano or Leonardo | Direct mode (`DirectSculpture`) leaves the solver out entirely. The console needs about 12 to 13 KB of flash: keep `USE_CONSOLE` at 0, which is already the default on Uno, Nano and Leonardo (`ITRUSS_BOARD_BIG` 0), and calibrate with the separate Calibration sketch. Keep the buzzer on pin 9 with `Buzzer<9>`: Timer 1 makes the tone, with 1044 bytes less flash than `tone()` on an Uno and 1156 on a Leonardo. Reading stored settings back costs about 670 bytes in ClassicTriangle ([BOARDS.md](BOARDS.md#saving-flash)). |
 | `This board's profile has fewer load-cell data pins than the sketch needs: define ITRUSS_PIN_HX_DATA with your own pins, or use fewer cells` | The sketch wants more cells than the board profile has data pins: six on most boards, five on an ESP32-C3, three on an ESP8266 (PrattBridge, with five cells, stops this way on an ESP8266). Define `ITRUSS_PIN_HX_DATA` with enough free pins before the `#include` ([WIRING.md](WIRING.md#changing-a-pin)), or lower `kCells`. |
-| `PrattBridge needs more RAM than an Uno/Nano has. Try ClassicTriangle on this board.` | The bridge needs a big board (on a Mega 2560 it uses 4276 of 8192 bytes of static RAM). |
+| `PrattBridge needs more RAM than an Uno/Nano has. Try ClassicTriangle on this board.` | The bridge needs a big board (on a Mega 2560 it uses 4281 of 8192 bytes of static RAM). |
 | `Legacy2021Hardware uses the pin numbers of an Arduino Mega 2560.` | That sketch only builds for the Mega. |
 
 ## Readings drift or do not return to zero
@@ -265,7 +265,7 @@ The telemetry stream does not hold the sketch up while the serial port catches u
 | The line takes longer to send than the period | Expected: the port sets the pace. The 23-member bridge's line is about 300 bytes, about 26 ms at 115200 baud, so `stream 20` gives fewer lines there. Ask for a longer period (`stream 100` is plenty for a log) and go by the time stamps `t`. |
 | A period below 20 ms | The console raises it to 20 ms: 50 lines a second at most. `stream` alone reports the period in use. |
 | Commands, `watch` lines and events in between | They are written at once, and each first finishes the telemetry line in progress. With `watch` on as well, switch it off with `watch off`. |
-| The lights stutter while the stream runs, on a `SoftwareSerial` port | A stream that cannot report its free buffer space gets each line in one go, and the sketch waits while it goes out. Use a hardware serial port, or a longer period. |
+| The lights stutter while the stream runs, on a `SoftwareSerial` port or a Pico's `Serial1` | A stream that cannot report its free buffer space (one that never reports room for 32 bytes) gets each line in one go, and the sketch waits while it goes out. Use a hardware serial port, or a longer period. |
 
 ## Settings not kept after power-off
 

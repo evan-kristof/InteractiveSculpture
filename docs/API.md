@@ -5,7 +5,7 @@ Everything a sketch author calls, grouped by what you are trying to do. Every cl
 How the pieces fit together is in [ARCHITECTURE.md](ARCHITECTURE.md), the maths behind model mode in [THEORY.md](THEORY.md), and what the lights and sounds mean in [BEHAVIOUR.md](BEHAVIOUR.md).
 
 > [!NOTE]
-> The library logic is covered by 162 host test cases; the truss tests (27 cases) run a second time with the solver built as on the 2 KB boards. The examples are built locally with avr-gcc for Uno, Nano, Leonardo and Mega. Version 3 has not yet been run on a physical sculpture, and the builds for the other board families exist only as CI jobs that have not run yet (see [BOARDS.md](BOARDS.md)).
+> The library logic is covered by 166 host test cases; the truss tests (27 cases) run a second time with the solver built as on the 2 KB boards. The examples are built locally with avr-gcc for Uno, Nano, Leonardo and Mega. Version 3 has not yet been run on a physical sculpture, and the builds for the other board families exist only as CI jobs that have not run yet (see [BOARDS.md](BOARDS.md)).
 
 ## Contents
 
@@ -99,7 +99,7 @@ void loop() {
 }
 ```
 
-The `ITRUSS_PIN_*` macros come from [BoardProfile.h](../src/itruss/boards/BoardProfile.h) ([Pins and build options](#pins-and-build-options)); [BOARDS.md](BOARDS.md) lists their values per board, and any pin numbers of your own work as well. `ITRUSS_REQUIRE_HX_PINS` stops the build if the board's list has fewer data pins than the sketch has cells. On an Uno this sketch uses 24262 B of flash (74 %) and 1020 B of static RAM.
+The `ITRUSS_PIN_*` macros come from [BoardProfile.h](../src/itruss/boards/BoardProfile.h) ([Pins and build options](#pins-and-build-options)); [BOARDS.md](BOARDS.md) lists their values per board, and any pin numbers of your own work as well. `ITRUSS_REQUIRE_HX_PINS` stops the build if the board's list has fewer data pins than the sketch has cells. On an Uno this sketch uses 24500 B of flash (75 %) and 1025 B of static RAM.
 
 ### Model mode: a few cells, every member
 
@@ -159,7 +159,7 @@ void loop() {
 }
 ```
 
-The full example, with its tare button, is 31152 B of flash (96 %) and 1024 B of RAM on an Uno, where its console and stored settings are left out because `ITRUSS_BOARD_BIG` is 0, and the solver is built without pivoting (`ITRUSS_SOLVER_PIVOTING` 0, see [Pins and build options](#pins-and-build-options)). It does not fit a Nano, whose bootloader leaves 30720 B (432 bytes short), or a Leonardo, which leaves 28672 B for sketches and on which it needs 34156 B.
+The full example, with its tare button, is 31434 B of flash (97 %) and 1029 B of RAM on an Uno, where its console and stored settings are left out because `ITRUSS_BOARD_BIG` is 0, and the solver is built without pivoting (`ITRUSS_SOLVER_PIVOTING` 0, see [Pins and build options](#pins-and-build-options)). It does not fit a Nano, whose bootloader leaves 30720 B (714 bytes short), or a Leonardo, which leaves 28672 B for sketches and on which it needs 34438 B.
 
 ## Describing a truss
 
@@ -414,7 +414,7 @@ A faulty cell recovers by itself when it delivers good data again. Nothing block
 - Until an amplifier has delivered its first conversion after `begin()` or `bank().powerUp()`, the group waits for it up to the timeout, on purpose: a chip that is still settling after power-up must not be called late. If it is still silent then, it is reported missing and the others carry on without it.
 - After that, an amplifier that is more than 250 ms late loses its standing at once, and the others carry on without it. It is reported missing when the timeout has passed since its last conversion that counted.
 
-Either way it counts again only after 3 conversions in a row, less than 250 ms apart, so an amplifier with a loose wire that answers now and then is reported missing and cannot slow its neighbours down ([Hx711Bank.h](../src/itruss/drivers/Hx711Bank.h)). After `bank().powerUp()` the first conversions are thrown away again, as after `begin()`.
+Either way it counts again only after 3 conversions in a row (5 at gain 64 or 32, because an amplifier that lost power starts again at channel A, gain 128, and has to settle as after power-up), less than 250 ms apart, so an amplifier with a loose wire that answers now and then is reported missing and cannot slow its neighbours down ([Hx711Bank.h](../src/itruss/drivers/Hx711Bank.h)). After `bank().powerUp()` the first conversions are thrown away again, as after `begin()`.
 
 When a reading becomes invalid the structure raises `kEventSensorLost` (index = sensor) and treats that sensor as 0; when it recovers, `kEventSensorBack`. A reading that is not a finite number (NaN, infinity) counts as invalid. What follows depends on the mode:
 
@@ -583,11 +583,11 @@ sculpture.attachAudio(&buzzer);
 
 | Board | Pin | Tone made by |
 |---|---|---|
-| ATmega328P / 168 (Uno, Nano, Pro Mini), ATmega32U4 (Leonardo, Micro) | 9 | Timer 1 in hardware |
+| ATmega328P / 168 (Uno, Nano, Pro Mini), ATmega32U4 (Leonardo, Micro; not a Teensy 2.0, whose pins are numbered differently) | 9 | Timer 1 in hardware |
 | ATmega2560 / 1280 (Mega) | 11 | Timer 1 in hardware |
 | any other pin or board, or with `ITRUSS_BUZZER_USE_TONE` defined | any | `tone()` |
 
-On Timer 1's output pin the timer makes the square wave by itself (fast PWM mode 15, toggle on compare, prescaler 8). No interrupt routine is involved, so the tone stays clean while the LED strip is written, and the sketch is smaller than with `tone()`: by 1060 bytes on an Uno for Minimal and ClassicTriangle alike, and on a Mega by 1548 bytes for Minimal and 1550 for ClassicTriangle. The timer is borrowed for each tone and put back as it was in the rests between notes and when the sound ends. While a tone sounds, `analogWrite()` stops on the other pin that takes its PWM from Timer 1: pin 10 on the boards of the first row (Uno, Nano, Leonardo and the rest), pin 12 on a Mega. Timer 1's third output, on pin 13 of a Mega (pin 11 of a Leonardo or Micro), stops as well, but the AVR core drives `analogWrite()` on that pin from Timer 0, which carries on. The Servo library takes Timer 1 on the boards of the first row, so it cannot be used alongside there; on a Mega it uses Timer 5 for its first 12 servos and Timer 1 only from the 13th. To use `tone()` instead, `#define ITRUSS_BUZZER_USE_TONE` before including the library; `tone()` runs on Timer 2, or Timer 3 on the ATmega32U4. On these AVR boards the board profiles put `ITRUSS_PIN_BUZZER` on Timer 1's pin (9; 11 on a Mega).
+On Timer 1's output pin the timer makes the square wave by itself (fast PWM mode 15, toggle on compare, prescaler 8). No interrupt routine is involved, so the tone stays clean while the LED strip is written, and the sketch is smaller than with `tone()`: by 1044 bytes on an Uno for Minimal and ClassicTriangle alike, and on a Mega by 1532 bytes for Minimal and 1534 for ClassicTriangle. The timer is borrowed for each tone and put back as it was, with its counter at 0, in the rests between notes and when the sound ends. While a tone sounds, `analogWrite()` stops on the other pin that takes its PWM from Timer 1: pin 10 on the boards of the first row (Uno, Nano, Leonardo and the rest), pin 12 on a Mega. Timer 1's third output, on pin 13 of a Mega (pin 11 of a Leonardo or Micro), stops as well, but the AVR core drives `analogWrite()` on that pin from Timer 0, which carries on. The Servo library takes Timer 1 on the boards of the first row, so it cannot be used alongside there; on a Mega it uses Timer 5 for its first 12 servos and Timer 1 only from the 13th. To use `tone()` instead, `#define ITRUSS_BUZZER_USE_TONE` before including the library; `tone()` runs on Timer 2, or Timer 3 on the ATmega32U4. On these AVR boards the board profiles put `ITRUSS_PIN_BUZZER` on Timer 1's pin (9; 11 on a Mega).
 
 **`BuzzerAudio`** is the same with the pin chosen at run time, always through `tone()`:
 
@@ -659,7 +659,7 @@ statusDisplay.update(sculpture.structure(), millis());
 
 ### Serial console
 
-`Console` ([Console.h](../src/itruss/app/Console.h)) is the command line for calibrating and tuning without re-flashing, and the source of the JSON telemetry stream. With the serial driver it brings in, it needs 12 to 13 KB of flash (on a Mega, ClassicTriangle is 39194 B with it and 26598 B without; TwoCellTriangle, whose stored settings go with the console, 46028 B and 32638 B), so ClassicTriangle and TwoCellTriangle build it in only where `ITRUSS_BOARD_BIG` is 1; the Calibration example always includes it. The commands are listed in [SERIAL_CONSOLE.md](SERIAL_CONSOLE.md).
+`Console` ([Console.h](../src/itruss/app/Console.h)) is the command line for calibrating and tuning without re-flashing, and the source of the JSON telemetry stream. With the serial driver it brings in, it needs 12 to 13 KB of flash (on a Mega, ClassicTriangle is 39496 B with it and 26910 B without; TwoCellTriangle, whose stored settings go with the console, 46342 B and 32920 B), so ClassicTriangle and TwoCellTriangle build it in only where `ITRUSS_BOARD_BIG` is 1; the Calibration example always includes it. The commands are listed in [SERIAL_CONSOLE.md](SERIAL_CONSOLE.md).
 
 Fill a `ConsoleTargets` with whatever the console may talk to. Its constructor sets every pointer to `nullptr`, and any of them may stay so: a command whose object is missing changes nothing. `tare`, `cal` and `scale` then answer "no load cells attached", `demo` "no demo player", and `save`, `load` and `wipe` "this sketch keeps no settings". The Calibration example sets only `cells` and `settings`.
 
@@ -680,9 +680,10 @@ Fill a `ConsoleTargets` with whatever the console may talk to. Its constructor s
 | `void setStreamMs(uint16_t periodMs)`, `uint16_t streamMs() const` | telemetry period; 0 = off (the default). A period below 20 ms is raised to 20 ms. Needs a `structure` target |
 | `void setWatch(bool on)` | print the load-cell readings a few times a second (every 400 ms). Needs a `cells` target |
 | `void execute(const char* line, uint32_t nowMs)` | run one command line as if typed |
+| `void finishTelemetry()` | finish a telemetry line that is half sent, waiting for the port if it has to. Call it before the sketch prints anything of its own to the console's port, so that nothing lands in the middle of a line (Legacy2021Hardware does) |
 | `void onEvent(const Event& event, uint32_t nowMs)` | the `EventListener` part: while the stream is on, every event goes out as a line of its own |
 
-Telemetry never waits for the serial port. A line goes out a piece at a time while the port's send buffer has room, which the console learns from [`TextPort::writeRoom()`](#writing-your-own-sink-or-adapter); `StreamPort` asks `Stream::availableForWrite()`. A stream that cannot tell, such as `SoftwareSerial`, gets each line in one go. A new line starts only when the last one has gone, so the real rate is limited by the port: a line of the 23-member bridge is about 300 bytes, about 26 ms at 115200 baud. Every piece of a line, its opening included, is at most 18 bytes, and a piece is started only when the port has room for 20. Replies to commands, event lines and `watch` lines are written at once and may wait for the port. One that comes while a telemetry line is half sent first finishes that line, which may wait too, so each telemetry line stays one whole JSON object. Time stamps (`"t"`) are unsigned milliseconds and wrap after 49.7 days; a value that is not a finite number is sent as `null`. The line formats are in [SERIAL_CONSOLE.md](SERIAL_CONSOLE.md#the-telemetry-stream).
+Telemetry never waits for the serial port. A line goes out a piece at a time while the port's send buffer has room, which the console learns from [`TextPort::writeRoom()`](#writing-your-own-sink-or-adapter); `StreamPort` asks `Stream::availableForWrite()`. A stream that cannot tell (one that has never reported room for 32 bytes, such as `SoftwareSerial`) gets each line in one go. A new line starts only when the last one has gone, so the real rate is limited by the port: a line of the 23-member bridge is about 300 bytes, about 26 ms at 115200 baud. Every piece of a line, its opening included, is at most 18 bytes, and a piece is started only when the port has room for 20. Replies to commands, event lines and `watch` lines are written at once and may wait for the port. One that comes while a telemetry line is half sent first finishes that line, which may wait too, so each telemetry line stays one whole JSON object. A sketch that prints to the same port itself calls `finishTelemetry()` first. Time stamps (`"t"`) are unsigned milliseconds and wrap after 49.7 days; a value that is not a finite number is sent as `null`. The line formats are in [SERIAL_CONSOLE.md](SERIAL_CONSOLE.md#the-telemetry-stream).
 
 ```cpp
 StreamPort serialPort(Serial);
@@ -816,6 +817,7 @@ SnapOutput snapOutput(8);
 |---|---|
 | `StructureState state() const` | `kStateRest`, `kStateActive`, `kStateCollapsed`, `kStateHealing` or `kStateFault` |
 | `uint32_t stateSince() const` | time (ms) the state last changed |
+| `uint32_t collapseSince() const` | time (ms) of the last collapse; unlike `stateSince()`, not moved when a sensor fault comes and goes over the wreck, so the collapse is not shown twice |
 | `uint8_t memberCount() const` | members in use |
 | `uint8_t sensorCount() const` | sensors in use |
 | `uint8_t loadCount() const` | load points (0 in direct mode) |
@@ -1039,11 +1041,11 @@ Measured with avr-gcc 7.3.0 and the AVR core's own flags (`-Os -flto`, as the Ar
 
 | Sketch | Board | Flash | Static RAM |
 |---|---|---|---|
-| Minimal (direct, 3 members) | Uno | 24262 B (75 %) | 1020 B |
-| ClassicTriangle (direct, 3 members) | Uno | 25628 B (79 %) | 1051 B |
-| TwoCellTriangle (`Sculpture<3, 3, 2, 2>`) | Uno | 31152 B (96 %) | 1024 B |
-| SimulatedDemo (`Sculpture<12, 23, 5, 5>`) | Mega 2560 | 30946 B (12 %) | 3425 B |
-| PrattBridge (`Sculpture<12, 23, 5, 5>`) | Mega 2560 | 48524 B (19 %) | 4276 of 8192 B |
+| Minimal (direct, 3 members) | Uno | 24500 B (75 %) | 1025 B |
+| ClassicTriangle (direct, 3 members) | Uno | 25940 B (80 %) | 1056 B |
+| TwoCellTriangle (`Sculpture<3, 3, 2, 2>`) | Uno | 31434 B (97 %) | 1029 B |
+| SimulatedDemo (`Sculpture<12, 23, 5, 5>`) | Mega 2560 | 31318 B (12 %) | 3430 B |
+| PrattBridge (`Sculpture<12, 23, 5, 5>`) | Mega 2560 | 48824 B (19 %) | 4281 of 8192 B |
 
 The flash available to a sketch is 32256 B on an Uno, 30720 B on a Nano (what its bootloader leaves), 28672 B on a Leonardo or Micro and 253952 B on a Mega 2560. TwoCellTriangle therefore fits an Uno but not a Nano or a Leonardo. The 23-member bridge needs more than the 2 KB of RAM of an Uno; `ITRUSS_BOARD_BIG` is 1 on boards that have it.
 
@@ -1192,7 +1194,7 @@ virtual void writeByte(uint8_t value) = 0;  // may wait while the send buffer is
 virtual int writeRoom() { return -1; }      // bytes writeByte() takes now without waiting
 ```
 
-`writeRoom()` is the one function with a default. Return how many bytes `writeByte()` would take right now without waiting, or -1 if the port cannot tell; -1 means writing costs no time, which is true of a PC and of a test. The console's telemetry stream goes by it so that it never waits for the port. `StreamPort::writeRoom()` returns `Stream::availableForWrite()`; a stream that has only ever answered 0 there (`SoftwareSerial`, for one, has no send buffer) is reported as -1.
+`writeRoom()` is the one function with a default. Return how many bytes `writeByte()` would take right now without waiting, or -1 if the port cannot tell; -1 means writing costs no time, which is true of a PC and of a test. The console's telemetry stream goes by it so that it never waits for the port. `StreamPort::writeRoom()` returns `Stream::availableForWrite()`, or -1 for a stream that has never answered 32 or more there: the AVR `SoftwareSerial` always answers 0, and EspSoftwareSerial (the ESP8266's, and the usual one on the ESP32) and the Pico core's `Serial1` and `Serial2` answer 1 or 0. Such a port could never take a whole piece of a telemetry line, which would then never go out.
 
 **`Storage`** ([Settings.h](../src/itruss/app/Settings.h)): non-volatile bytes for `Settings`. `BoardStorage` implements it.
 

@@ -6,7 +6,7 @@ A browser page that runs the sculpture's firmware and shows what it would do: a 
 
 ## What is real and what is illustration
 
-The page does not imitate the firmware. It *runs* it: the sources in [`src/`](../src) are compiled to a WebAssembly module of about 46 KB (46173 bytes, [`simulator/wasm`](../simulator/wasm)), the same code that goes onto a board.
+The page does not imitate the firmware. It *runs* it: the sources in [`src/`](../src) are compiled to a WebAssembly module of about 46 KB (45808 bytes, [`simulator/wasm`](../simulator/wasm)), the same code that goes onto a board.
 
 | You see or hear | Where it comes from |
 |---|---|

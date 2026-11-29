@@ -23,7 +23,7 @@ cmake --build build/tests
 ctest --test-dir build/tests --output-on-failure
 ```
 
-`ctest` runs two test programs, and both must pass: `itruss_tests`, with all 162 cases, and `itruss_tests_small`, the 27 truss and solver cases again with the solver built as on the boards with 2 KB of RAM (without pivoting). Both builds of the library use `-Werror`, and CI builds them with GCC and with Clang, so a new warning in the library, from either compiler, fails the build. [tests/README.md](tests/README.md#host-unit-tests) has the details.
+`ctest` runs two test programs, and both must pass: `itruss_tests`, with all 166 cases, and `itruss_tests_small`, the 27 truss and solver cases again with the solver built as on the boards with 2 KB of RAM (without pivoting). Both builds of the library use `-Werror`, and CI builds them with GCC and with Clang, so a new warning in the library, from either compiler, fails the build. [tests/README.md](tests/README.md#host-unit-tests) has the details.
 
 Compile the examples for at least one small board and one large one, for instance with arduino-cli:
 
