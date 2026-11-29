@@ -11,31 +11,41 @@ The examples take every pin from [`BoardProfile.h`](../src/itruss/boards/BoardPr
 
 | Board family | `ITRUSS_PIN_PIXELS` | `ITRUSS_PIN_BUZZER` | `ITRUSS_PIN_BUTTON` | `ITRUSS_PIN_HX_CLOCK` | `ITRUSS_PIN_HX_DATA` | `ITRUSS_LOGIC_3V3` | `ITRUSS_BOARD_BIG` |
 |---|---|---|---|---|---|---|---|
-| Uno, Nano, Leonardo (AVR) | 6 | 9 | 7 | 2 | 3, 4, 5, A0, A1, A2 | 0 | 0 |
-| Mega 2560 | 6 | 9 | 7 | 22 | 23, 24, 25, 26, 27, 28 | 0 | 1 |
+| Uno, Nano, Leonardo, Micro (AVR) | 6 | 9 | 7 | 2 | 3, 4, 5, A0, A1, A2 | 0 | 0 |
+| Mega 2560 | 6 | 11 | 7 | 22 | 23, 24, 25, 26, 27, 28 | 0 | 1 |
 | Nano Every (megaAVR) | 6 | 9 | 7 | 2 | 3, 4, 5, A0, A1, A2 | 0 | 1 |
 | Uno R4 (Renesas) | 6 | 9 | 7 | 2 | 3, 4, 5, A0, A1, A2 | 0 | 1 |
 | SAMD21 (Zero, MKR, Nano 33 IoT) | 6 | 9 | 7 | 2 | 3, 4, 5, A0, A1, A2 | 1 | 1 |
 | Teensy | 6 | 9 | 7 | 2 | 3, 4, 5, A0, A1, A2 | 1 | 1 |
 | STM32 | 6 | 9 | 7 | 2 | 3, 4, 5, A0, A1, A2 | 1 | 1 |
-| ESP32 | 16 | 25 | 27 | 18 | 19, 23, 32, 33, 26, 14 | 1 | 1 |
+| nRF52 / mbed (Nano 33 BLE) | 6 | 9 | 7 | 2 | 3, 4, 5, A0, A1, A2 | 1 | 1 |
+| ESP32 | 13 | 25 | 27 | 18 | 19, 23, 32, 33, 26, 14 | 1 | 1 |
 | ESP32-S3 | 4 | 5 | 6 | 7 | 15, 16, 17, 18, 10, 11 | 1 | 1 |
-| ESP32-C3 | 10 | 3 | 9 (the BOOT button on most dev boards) | 4 | 5, 6, 7, 0, 1, 2 | 1 | 1 |
-| ESP8266 | 14 (D5) | 12 (D6) | 0 (D3, the FLASH button) | 5 (D1) | 4 (D2), 13 (D7), 16 (D0) | 1 | 1 |
-| RP2040 | 16 | 17 | 18 | 2 | 3, 4, 5, 6, 7, 8 | 1 | 1 |
-| any other Arduino core | 6 | 9 | 7 | 2 | 3, 4, 5, A0, A1, A2 | 0 | 1 |
+| ESP32-C3 | 10 | 3 | 9 (the BOOT button on most dev boards) | 4 | 5, 6, 7, 0, 1 | 1 | 1 |
+| ESP8266 | 14 (D5) | 12 (D6) | 0 (D3, the FLASH button) | 16 (D0) | 4 (D2), 5 (D1), 13 (D7) | 1 | 1 |
+| RP2040 | 16 | 17 | 18 | 2 | 6, 7, 8, 9, 10, 11 | 1 | 1 |
+| any other Arduino core | 6 | 9 | 7 | 2 | 3, 4, 5, A0, A1, A2 | 1 | 1 |
 
-Numbers are Arduino pin numbers as the core defines them (GPIO numbers on ESP32, ESP8266 and RP2040).
+Numbers are Arduino pin numbers as the core defines them (GPIO numbers on ESP32, ESP8266 and RP2040). The ESP32 family also has pins for a DFPlayer; see [DFPlayer Mini](#dfplayer-mini).
 
-`ITRUSS_PIN_HX_DATA` is a list: entry *n* is the DOUT pin of load cell *n* + 1. Six entries are provided, so the default pins take up to six cells. The ESP8266 has only three usable entries; the profile pads its list with repeats of pin 16 and sets `ITRUSS_DEFAULT_HX_MAX` to 3. Do not connect more than three cells to an ESP8266 with the default pins.
+`ITRUSS_PIN_HX_DATA` is a list: entry *n* is the DOUT pin of load cell *n* + 1. It has one entry per free pin, so it says how many cells the default pins take: six on most boards, five on an ESP32-C3 and three on an ESP8266. On the C3 the one pin left over, GPIO2, must be high when the chip starts, and an HX711 with a conversion waiting holds its data line low. The ESP8266 has no more free pins.
 
-`ITRUSS_LOGIC_3V3` and `ITRUSS_BOARD_BIG` describe the board; they are not pins. `ITRUSS_LOGIC_3V3` is 1 on 3.3 V boards (see [3.3 V boards](#33-v-boards)). `ITRUSS_BOARD_BIG` is 1 on boards with enough RAM for the 23-member bridge (it is 0 only in the generic AVR branch: Uno, Nano, Leonardo); what it switches is explained in [BOARDS.md](BOARDS.md).
+Every example that takes its load-cell pins from the profile checks its number of cells against the list when it is compiled:
 
-The profile's stated aim is to avoid serial pins 0 and 1 on classic Arduinos, boot-strapping and input-only pins on the ESP32, and the default I2C pins, so that an I2C LCD can be added later. Check against your board's pinout before relying on that: on the Leonardo and Micro the default HX711 pins D2 and D3 are the I2C pins (see [BOARDS.md](BOARDS.md)).
+```cpp
+const uint8_t kHxData[] = ITRUSS_PIN_HX_DATA;
+ITRUSS_REQUIRE_HX_PINS(kHxData, kCells);
+```
+
+If the list is shorter than the sketch needs, the build stops with `This board's profile has fewer load-cell data pins than the sketch needs: define ITRUSS_PIN_HX_DATA with your own pins, or use fewer cells`. PrattBridge, with five cells, stops this way on an ESP8266.
+
+`ITRUSS_LOGIC_3V3` and `ITRUSS_BOARD_BIG` describe the board; they are not pins. `ITRUSS_LOGIC_3V3` is 1 on 3.3 V boards (see [3.3 V boards](#33-v-boards)). `ITRUSS_BOARD_BIG` is 1 on boards with more flash and RAM than an Uno: room for the 23-member bridge, and for the serial console in the sketches that have it as an option. It is 0 only in the generic AVR branch (Uno, Nano, Leonardo, Micro); what it switches is explained in [BOARDS.md](BOARDS.md#big-and-small-boards).
+
+The defaults stay off serial pins 0 and 1 on classic Arduinos, off the flash, PSRAM, boot-strapping and input-only pins of the ESP32 family (an ESP32-C3 has too few pins to avoid them all), and off the I2C pins of the Uno, Nano, Mega and Raspberry Pi Pico. They do not keep clear of I2C on the Leonardo and Micro (D2, D3) or the ESP8266 (GPIO4, GPIO5), where a default load-cell pin is also a default I2C pin. The library uses no I2C; if you add an I2C part on those boards, move the load-cell pins (see [BOARDS.md](BOARDS.md#board-families)).
 
 ### Changing a pin
 
-Define the macro before including the library. Every `ITRUSS_PIN_*` macro is only set by the profile if it is not already defined:
+Define the macro before including the library. The profile sets each of these only if it is not already defined: the `ITRUSS_PIN_*` pins (including `ITRUSS_PIN_DF_TX` and `ITRUSS_PIN_DF_RX`), `ITRUSS_BOARD_BIG` and `ITRUSS_LOGIC_3V3`:
 
 ```cpp
 #define ITRUSS_PIN_PIXELS 5
@@ -44,7 +54,7 @@ Define the macro before including the library. Every `ITRUSS_PIN_*` macro is onl
 #include <InteractiveTruss.h>
 ```
 
-`ITRUSS_PIN_HX_DATA` must stay a brace list, because the examples use it as `const uint8_t kHxData[] = ITRUSS_PIN_HX_DATA;`. Override the `ITRUSS_PIN_*` names, not the `ITRUSS_DEFAULT_*` ones: the defaults are defined unconditionally for each board family.
+`ITRUSS_PIN_HX_DATA` must stay a brace list, because the examples use it as `const uint8_t kHxData[] = ITRUSS_PIN_HX_DATA;`. Give it at least as many entries as the sketch has cells: `ITRUSS_REQUIRE_HX_PINS` counts them. Override the `ITRUSS_PIN_*` names, not the `ITRUSS_DEFAULT_*` ones: the defaults are defined unconditionally for each board family.
 
 In your own sketch you can skip the macros and pass pin numbers to the constructors directly, as [`Legacy2021Hardware`](../examples/Legacy2021Hardware/Legacy2021Hardware.ino) does.
 
@@ -84,7 +94,7 @@ itruss::ArduinoHal hal;
 itruss::LoadCellArray<3> cells(hal, ITRUSS_PIN_HX_CLOCK, kHxData);  // one shared clock
 ```
 
-Amplifiers on a shared clock are clocked out together, which also keeps their conversions in step. The driver waits until every amplifier on that clock that is still answering has a conversion ready, then reads them all in one pass. An amplifier that has stopped answering does not hold up the others.
+Amplifiers on a shared clock are clocked out together, which also keeps their conversions in step. The driver waits until every amplifier on that clock that is in good standing has a conversion ready, then reads them all in one pass. Until an amplifier has started delivering, its group waits for it for up to the 600 ms timeout, on purpose: a chip that is still settling after power-up must not be called late. Once started, an amplifier that falls more than 250 ms behind loses its standing: the others carry on without it, and it is taken back only after three conversions in a row at the normal pace. One that times out before it has started is treated the same way. An amplifier with a loose wire, which answers now and then, therefore drops out and is reported instead of slowing its neighbours down.
 
 ### One clock per amplifier
 
@@ -104,9 +114,11 @@ The driver groups channels by clock pin, so a clock list with repeated entries (
 |---|---|---|
 | Gain | `cells.begin(millis())` selects channel A, gain 128. `cells.begin(millis(), 64)` selects channel A, gain 64; `32` selects channel B, gain 32. Any other value means 128. | `LoadCellArrayBase::begin`, `Hx711Bank::begin` |
 | Pull-up | The data pins are configured with the internal pull-up, so an unplugged amplifier reads as "never ready" instead of as noise. | `Hx711Bank::begin` |
+| Start-up | The first conversions after `begin()` or `powerUp()` are read and thrown away while the amplifier settles: 2 at channel A, gain 128; 5 at gain 64 or 32, because the very first result is still measured at the power-on setting and the datasheet allows four conversion periods to settle after a change of input. | `Hx711Bank::begin`, `powerUp` |
 | Timeout | A channel that delivers nothing for 600 ms is reported as timed out and its cell marked missing; the rest of the sculpture keeps running. Change it with `cells.bank().setTimeoutMs(1000);` | `Hx711Bank::setTimeoutMs` |
+| Late amplifier | Before a channel has started delivering, it is waited for up to the timeout, so that a chip still settling after power-up is not called late. Once it has started, a channel more than 250 ms late (two and a half periods at 10 samples per second) is no longer waited for. A late or timed-out channel counts again only after 3 conversions in a row, each less than 250 ms after the last. | `Hx711Bank::poll`, `readGroup` |
 | Blocking | None. `poll()` returns immediately whether or not data is ready. | `Hx711Bank::poll` |
-| Clocking | 24 pulses shift out the result, then 1, 2 or 3 more select the gain for the next conversion. Each pulse is 1 microsecond high inside a critical section (interrupts off), then 1 microsecond low. | `Hx711Bank::pulse`, `readGroup` |
+| Clocking | 24 pulses shift out the result, then 1, 2 or 3 more select the gain for the next conversion. Each pulse is 1 microsecond high inside a critical section (interrupts off), then 1 microsecond low. On the ESP32 family the critical section is a FreeRTOS one (`portENTER_CRITICAL`): before version 2 of the ESP32 core `noInterrupts()` did nothing. | `Hx711Bank::pulse`, `readGroup`, `ArduinoHal::enterCritical` |
 | Power-down safety | The HX711 powers down if the clock stays high for more than 60 microseconds. Because interrupts are off only during the 1 microsecond high time, an interrupt cannot stretch a pulse that far. | `Hx711Bank.h` |
 | Sampling | Data is read after the falling clock edge, where the datasheet says it is stable until the next rising edge. The high time therefore does not grow with the number of amplifiers on a clock. | `Hx711Bank.h` |
 | Sleep | `cells.bank().powerDown()` holds every clock high (about 1 microamp per chip); `cells.bank().powerUp(millis())` wakes them. | `Hx711Bank::powerDown`, `powerUp` |
@@ -146,11 +158,12 @@ void setup() {
    board GND --------------+       (common ground between supply and board)
 ```
 
-- **Data pin**: `ITRUSS_PIN_PIXELS` (D6 on an Uno, GPIO16 on an ESP32, GP16 on a Pico).
+- **Data pin**: `ITRUSS_PIN_PIXELS` (D6 on an Uno, GPIO13 on an ESP32, GP16 on a Pico). Not GPIO16 or 17 on an ESP32: WROVER modules use those for their PSRAM.
 - **Colour order**: every example uses `NEO_GRB + NEO_KHZ800`, the order of WS2812B strips. If red and green come out swapped, change `NEO_GRB` in the sketch; the first test of `SelfTest` shows this immediately.
 - **RGBW strips**: pass the bytes per pixel, `itruss::NeoPixelSink<Adafruit_NeoPixel> pixels(strip, 4);`, so the current limiter scales all four bytes.
 - **Brightness**: leave the strip's own `setBrightness()` alone. `LightConfig::brightness` (0 to 255) does that job, and the current limiter takes it into account.
 - **Ground**: the board and the LED supply must share ground.
+- **Interrupts**: on AVR boards the strip library holds interrupts off while it writes the strip, 30 microseconds per RGB LED. What that does to `millis()` and to the serial port is in [BOARDS.md](BOARDS.md#interrupts-and-timing).
 
 ### Laying the strip
 
@@ -188,7 +201,7 @@ This order comes from [`Presets.cpp`](../src/itruss/core/Presets.cpp). If your p
 
 ### 3.3 V boards
 
-The firmware does nothing about logic levels; `ITRUSS_LOGIC_3V3` is set by the profile for information only and is not used by any code. On boards where it is 1 (ESP32, ESP8266, RP2040, SAMD21, Teensy, STM32), keep two things in mind:
+The firmware does nothing about logic levels; `ITRUSS_LOGIC_3V3` is set by the profile for information only and is not used by any code. On boards where it is 1 (ESP32, ESP8266, RP2040, SAMD21, Teensy, STM32, nRF52 / mbed, and any board in the generic branch), keep two things in mind:
 
 - **LED data**: a WS2812B strip powered from 5 V may not read a 3.3 V data signal reliably. Put a level shifter in the data line, for example a 74AHCT-family buffer powered from 5 V.
 - **HX711**: power the amplifier boards from the board's 3.3 V pin, so that DOUT never rises above what the board's input pins accept.
@@ -218,10 +231,7 @@ Add the board, the amplifiers and the sound module to the LED budget when choosi
 
 after brightness and gamma have been applied. If the estimate is over budget, the whole frame is scaled down to fit before it is sent, so a full-white flash cannot brown out the supply. The estimate of the last frame is available as `sculpture.lights().lastMilliamps()`.
 
-Set `maxMilliamps` to what the supply can spare for the LEDs, not to its rating. It can also be changed from the [serial console](SERIAL_CONSOLE.md) with `power <mA>` and stored with `save`.
-
-> [!WARNING]
-> Stored settings replace the budget set in the sketch. `settings.load()` restores the budget saved by the last `save`, and the [`Calibration`](../examples/Calibration/Calibration.ino) sketch saves a budget of 0, which means no limit. If you calibrate an Uno with `Calibration` and then run `ClassicTriangle` (which has no console on an Uno), its 1500 mA limit is gone. Either set `maxMilliamps` again after `settings.load(...)` in your sketch, or size the supply and wiring for the full-white current in the table above.
+Set `maxMilliamps` to what the supply can spare for the LEDs, not to its rating. It can also be changed from the [serial console](SERIAL_CONSOLE.md) with `power <mA>` and stored with `save`; a stored budget then replaces the one in the sketch at power-up. Only a sketch with lights stores a budget: the [`Calibration`](../examples/Calibration/Calibration.ino) sketch stores the calibration and leaves the budget as it was ([CALIBRATION.md](CALIBRATION.md#what-loading-replaces)).
 
 ### Feeding long strips
 
@@ -250,12 +260,20 @@ void loop() {
 
 - `LedPins` is `{red, green, blue}`. Use `itruss::kNone` for a colour that is not fitted, for example `{30, 31, itruss::kNone}` for red/green only.
 - Wire each LED from its pin through a series resistor to ground (or, with `activeLow` set to `true`, from the supply to the pin).
-- Pins with hardware PWM are dimmed with `analogWrite()`. Pins without it (30 to 38 on a Mega, which the 2021 build used) are dimmed in software by `service()`, which must then be called on every pass of `loop()`. Software dimming is flicker-free at medium and high brightness and shimmers at very low brightness; prefer PWM pins.
+- Pins with hardware PWM are dimmed with `analogWrite()`. Pins without it (30 to 38 on a Mega, which the 2021 build used) are dimmed in software by `service()`, which must then be called on every pass of `loop()`.
+- Software dimming is time-weighted: `service()` keeps account, in microseconds, of how long each pin has been on against how long it should have been, and keeps the pin on while light is owed. The average brightness is therefore right however long the passes of `loop()` are. What it cannot do is switch a pin in the middle of a pass, so at very low brightness, where a pin is on for one pass in many, a long pass (an LCD update, a long LED strip, a serial command) can show as a shimmer. Prefer PWM pins.
 - `DiscreteLedSink::softwareDimmed(pin)` tells you whether a pin will be dimmed in software.
+
+`DiscreteLeds<Count>` carries its own working memory. To supply it yourself, use `DiscreteLedSink` with one `LedState` (16 bytes) per member:
+
+```cpp
+itruss::LedState ledState[3];
+itruss::DiscreteLedSink leds(kLeds, ledState, 3, false);  // pins, state, count, activeLow
+```
 
 ## Buzzer
 
-A piezo buzzer, or a small speaker behind a transistor, on one pin driven by `tone()`:
+A piezo buzzer, or a small speaker behind a transistor, on one pin:
 
 ```text
   ITRUSS_PIN_BUZZER ---- piezo (+)
@@ -263,11 +281,26 @@ A piezo buzzer, or a small speaker behind a transistor, on one pin driven by `to
 ```
 
 ```cpp
-itruss::BuzzerAudio buzzer(ITRUSS_PIN_BUZZER);
+itruss::Buzzer<ITRUSS_PIN_BUZZER> buzzer;  // the pin is fixed when the sketch is compiled
 sculpture.attachAudio(&buzzer);
 ```
 
-`BuzzerAudio` plays a short square-wave rendition of every sound. If you only need the pin as a `ToneOutput` (for example to build your own sequencer), `itruss::TonePin` is the bare wrapper. The sounds and when they play are in [BEHAVIOUR.md](BEHAVIOUR.md#sound).
+`Buzzer<pin>` plays a short square-wave rendition of every sound; every example with a buzzer uses it (Calibration has none). How it makes the tone depends on the pin:
+
+| Board | Buzzer pin | Tone made by |
+|---|---|---|
+| Uno, Nano, Pro Mini (ATmega328P, ATmega168), Leonardo, Micro (ATmega32U4) | 9 (the default) | Timer 1, in hardware |
+| Mega (ATmega2560, ATmega1280) | 11 (the default) | Timer 1, in hardware |
+| any other pin, any other board | | `tone()` |
+
+Pins 9 and 11 are Timer 1's output A on those chips. There the timer makes the square wave by itself (fast PWM, mode 15, toggling its output, prescaler 8), with no interrupt routine, so the tone stays clean while the LED strip is being written, and the sketch is 1 to 1.5 KB smaller than with `tone()` (measured with ClassicTriangle: 1060 B on an Uno, 1172 B on a Leonardo, 1550 B on a Mega). The timer is borrowed for each tone and put back as it was when the tone stops: in the rests between notes and when the sound ends. While a tone sounds:
+
+- `analogWrite()` stops on the other pin that takes its PWM from Timer 1: pin 10 on an Uno, Nano or Leonardo, pin 12 on a Mega. Timer 1's third output, on pin 13 of a Mega (and pin 11 of a Leonardo), stops too, but the AVR core drives `analogWrite()` on that pin from Timer 0, which carries on.
+- On an Uno, Nano or Leonardo the Servo library cannot be used alongside: it takes Timer 1 there. On a Mega it uses Timer 5 for its first 12 servos and Timer 1 only from the 13th.
+
+To use `tone()` on those pins instead, define `ITRUSS_BUZZER_USE_TONE` before including the library; `tone()` uses Timer 2, or Timer 3 on a Leonardo or Micro. The Timer 1 tone has been checked in the simavr simulator ([`extras/avr-timers`](../extras/avr-timers/run.py)): the pitch is right at 60, 440, 1000 and 5200 Hz with interrupts off the whole time, and the timer is put back afterwards.
+
+`itruss::BuzzerAudio buzzer(pin)` takes the pin at run time and always uses `tone()`. If you only need the pin as a `ToneOutput` (for example to build your own sequencer), `itruss::TonePin` is the bare wrapper. The sounds and when they play are in [BEHAVIOUR.md](BEHAVIOUR.md#sound).
 
 ## DFPlayer Mini
 
@@ -281,6 +314,14 @@ For the recorded sample pack instead of the buzzer. The driver is [`DfPlayer`](.
 
 - **Data**: board TX through a 1 kOhm resistor to the module's RX. The module never needs to talk back, so its TX is left unconnected and one pin is enough.
 - **Port**: any `Stream` wrapped in a `StreamPort`. `PrattBridge` uses `DFPLAYER_PORT`, which defaults to `Serial1`; on a board with a spare hardware serial port that is its TX pin. `SoftwareSerial` works as well.
+- **ESP32 family**: `Serial1` has no usable pins of its own there (the core's defaults are the flash pins on core 2.x, or pins the profile already uses on 3.x), so the profile names them, and `PrattBridge` passes them to `Serial1.begin()`:
+
+  | Board | `ITRUSS_PIN_DF_TX` (to the module's RX) | `ITRUSS_PIN_DF_RX` |
+  |---|---|---|
+  | ESP32 | 4 | 35 (an input-only pin; the driver only sends) |
+  | ESP32-S3 | 13 | 12 |
+  | ESP32-C3 | 2 (idles high, as GPIO2 must be at start-up) | 8 (not used by the driver; the LED on many C3 boards) |
+
 - **Baud rate**: 9600.
 - **Speaker**: the module's amplifier drives a small speaker directly (see [SOUND.md](SOUND.md) for the rating).
 - **SD card**: FAT32, with the folder [`extras/sounds/sdcard/mp3`](../extras/sounds/sdcard/mp3) copied to the root, so that the card holds `/mp3/0001.mp3` to `/mp3/0011.mp3`. Track numbers and the card layout are in [SOUND.md](SOUND.md#putting-it-on-a-dfplayer).
@@ -292,13 +333,17 @@ itruss::StreamPort dfPort(Serial1);
 itruss::DfPlayer audio(dfPort);
 
 void setup() {
+#if defined(ARDUINO_ARCH_ESP32)
+  Serial1.begin(9600, SERIAL_8N1, ITRUSS_PIN_DF_RX, ITRUSS_PIN_DF_TX);
+#else
   Serial1.begin(9600);
+#endif
   audio.begin(24, millis());  // volume 0..30
   sculpture.attachAudio(&audio);
 }
 ```
 
-`begin()` selects the SD card and sets the volume, but holds all commands for 1.5 s while the module indexes the card, and spaces commands at least 60 ms apart because the module drops commands that arrive closer together. `sculpture.update()` keeps the player going; no extra call is needed in `loop()`.
+`begin()` selects the SD card and sets the volume, but holds all commands for 1.5 s while the module indexes the card, and spaces commands at least 60 ms apart because the module drops commands that arrive closer together. Those two set-up commands always go out first and are never lost. After them the driver keeps one sound waiting at a time: a sound at least as important as the one playing replaces it, a less important one is dropped, and the same sound is not restarted while it plays (the order is in [TROUBLESHOOTING.md](TROUBLESHOOTING.md#dfplayer-silent)). `sculpture.update()` keeps the player going; no extra call is needed in `loop()`.
 
 > [!NOTE]
 > The DFPlayer protocol is implemented from the module's published frame format and covered by unit tests, but it has not yet been run against a physical module.
@@ -339,7 +384,7 @@ What the examples do with it:
 | `ClassicTriangle` | tare | next colour palette |
 | `TwoCellTriangle` | tare | (nothing) |
 | `PrattBridge` | tare | heal now |
-| `Legacy2021Hardware` | tare | calibrate every cell against the known weight on the apex |
+| `Legacy2021Hardware` | tare | calibrate every cell against the known weight on the apex, and store the result if every cell saw it ([CALIBRATION.md](CALIBRATION.md#legacy2021hardware-one-button-calibration)) |
 
 ## 16x2 character LCD
 
@@ -395,10 +440,11 @@ The original sculpture ran on an Arduino Mega 2560. Its pins are in [`extras/leg
 Things to know about this wiring:
 
 - Each amplifier has its own clock pin, so the example uses the per-clock constructor, `LoadCellArray<kMembers> cells(hal, kHxClock, kHxData)`.
-- Pins 30 to 38 have no hardware PWM. The 2021 sketch called `analogWrite()` on them, which can only switch an LED fully on or off; the new firmware dims them in software with `leds.service()`.
+- Pins 30 to 38 have no hardware PWM. The 2021 sketch called `analogWrite()` on them, which can only switch an LED fully on or off; the new firmware dims them in software with `leds.service()`. Hardware PWM would need other pins, and with this wiring only 44 and 45 are free (2 to 13 carry the LCD and the amplifiers, 46 the buzzer).
 - The 2021 sketch drove one shared pair of LEDs from all cells, and read only cells 1 and 2 (the call for cell 3 is commented out). The per-member LED pins of `config.h` were defined but never used. The new firmware gives every member its own LEDs and reads all three cells.
 - The button is active-high, hence `PushButton button(kButtonPin, false)`.
-- The example runs in model mode with the triangle preset, members 0 = bottom tie, 1 = right rafter, 2 = left rafter, and cells 1 to 3 in members 0 to 2. If cell 3 is unplugged, its member is inferred from the other two.
+- The buzzer on pin 46 is not Timer 1's pin, so `Buzzer<46>` plays through `tone()`.
+- The example runs in model mode with the triangle preset, members 0 = bottom tie, 1 = right rafter, 2 = left rafter, and cells 1 to 3 in members 0 to 2. Three cells for two load points leave one to spare, but not any one: the tie and the right rafter meet at the roller and tell the solver the same thing, so the sculpture carries on without cell 1 or cell 2, while without cell 3 (left rafter) it shows a sensor fault rather than a guess (see the note in [BRINGUP.md](BRINGUP.md#step-5-the-real-sketch)).
 - The example refuses to build for anything but a Mega: `#if !defined(ARDUINO_AVR_MEGA2560) && !defined(ARDUINO_AVR_MEGA)`.
 
 [REVIEW.md](REVIEW.md) describes the problems of the 2021 sketch in full.

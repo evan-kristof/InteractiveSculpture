@@ -9,9 +9,9 @@ Everything a visitor can see and hear, what triggers it, and the settings that s
 | walks past | glows faintly; a slow wave of light drifts along it |
 | touches it | chimes; every member lights up in its colour: one for tension, one for compression |
 | pushes harder | gets brighter and hotter in colour; bands of light run along each member, outwards where it is being pulled apart, inwards where it is being squeezed; the structure starts to creak |
-| pushes close to a member's limit | that member pulses, faster and faster, then turns white-hot and crackles; a groan warns |
+| pushes close to a member's limit | that member pulses, faster as the load grows, then turns white-hot, with a few glints; a groan warns |
 | pushes past it | **snap**: a white flash, the light recoils from the break to both ends throwing sparks, a crack (tension) or a crunch (compression). The load moves to the neighbours, which light up accordingly |
-| keeps pushing | a second member may go. When nothing is left to carry the load: **collapse**. Two white flickers, then darkness sweeps outwards from the failure with a long crash |
+| keeps pushing | a second member may go. When nothing is left to carry the load: **collapse**. Two white flashes, then the members glow red until a wave of darkness, spreading outwards from the failure, puts them out; a long crash |
 | lets go | after a pause a weld seam runs along each broken member, with a rising chime, and the structure is whole again |
 
 Nothing physical moves or breaks. See [THEORY.md](THEORY.md) for what "limit" means.
@@ -21,7 +21,8 @@ Nothing physical moves or breaks. See [THEORY.md](THEORY.md) for what "limit" me
 ```mermaid
 stateDiagram-v2
     [*] --> Rest: power-up (boot sweep)
-    Rest --> Active: load appears (Touch)
+    Rest --> Active: load appears (Touch), or a member is broken by hand
+    Rest --> Collapsed: a member broken by hand leaves a mechanism
     Active --> Rest: quiet for restTimeoutMs
     Active --> Active: a member snaps and the load redistributes
     Active --> Collapsed: a snap leaves a mechanism
@@ -31,8 +32,16 @@ stateDiagram-v2
     Healing --> Active: ... if somebody is already pushing again
     Active --> Fault: sensors can no longer determine the loads
     Rest --> Fault
-    Fault --> Rest: sensors back
+    Collapsed --> Fault
+    Healing --> Fault
+    Fault --> Rest: sensors back, nothing broken
+    Fault --> Active: sensors back, broken members, the rest stands
+    Fault --> Collapsed: sensors back, what is left is a mechanism
 ```
+
+A member broken by hand (the console's `break`, or `snapMember()`) while nobody touches the sculpture wakes it without the touch chime, and, if nobody pushes in the meantime, it heals `healDelayMs` after the break. A collapse stays on show for at least 2.5 s, however soon people let go.
+
+When the sensors come back after a fault, the structure goes on from what is broken: a wreck is shown as a wreck again and heals once people let go, a damaged structure that still stands carries on, and only a whole one goes to rest. During a fault `heal()` mends the members without the show, and the fault stays on view; `break` is refused.
 
 Each member has its own phase inside the `Active` state:
 
@@ -40,7 +49,7 @@ Each member has its own phase inside the `Active` state:
 |---|---|---|
 | Ok | utilization below `warnRatio` (0.70) | colour and brightness follow the force |
 | Warning | above `warnRatio` | pulses, faster as it climbs |
-| Critical | above `criticalRatio` (0.90) | near-white with sparkles |
+| Critical | above `criticalRatio` (0.90) | near-white, with a few glints |
 | Snapped | above 1.0 for `snapDwellMs` (150 ms), or above `instantSnapRatio` (1.30) at once | flash, recoil, embers, then a faint glow at the break |
 | Healing | the structure heals | weld seam from both joints to the break |
 
@@ -67,28 +76,37 @@ Brightness is gamma-corrected, with a floor (`minLoadGlow`) so that the lightest
 
 | Effect | What it shows | Timing |
 |---|---|---|
-| Flow | Bands of light travel from the middle of a member to its ends in tension, and from the ends to the middle in compression. They speed up with the load. | continuous |
+| Flow | Bands of light travel from the middle of a member to its ends in tension, and from the ends to the middle in compression. They speed up with the load. | one cycle in about 3.3 s with no load, 0.65 s at the limit |
 | Attract | At rest, a slow wave drifts along the sculpture. | one pass in about 8 s |
-| Warning pulse | The member breathes, deeper and faster the further it is into the warning band. | 1.5 pulses per second at `warnRatio`, 2 at the limit |
-| Critical sparkle | Random white pixels over a near-white member. | every frame |
-| Snap | Full-white flash on the member, then its light retreats from the break point to both joints, leaving sparks and embers. | 70 ms flash, 450 ms recoil, 2.6 s embers |
-| Collapse | Everything flickers red and white, twice; then each member gives a last flash and goes dark, in order of distance from the failure, with sparks after. | 320 ms of flicker, then up to 1.3 s for the wave to cross, 1.8 s of sparks |
-| Heal | A bright seam runs from both joints to the break, cooling behind it. | `healAnimMs` (1.5 s) |
+| Warning pulse | The member breathes, deeper and faster the further it is into the warning band. One pulse per cycle of the flow bands. | a little over 1 pulse per second at `warnRatio`, about 1.5 at the limit |
+| Critical glints | A few LEDs of a near-white member light up a little more, then fall back: at most one in each run of eight, more often as the member nears its limit (from 2 % to 8 % of its LEDs). A member of fewer than eight LEDs has none. | each held for a third of a second |
+| Snap | Full-white flash on the member, then its light retreats from the break point to both joints, with soft edges and a white-hot end, throwing sparks. Embers at the break swell in and die down to a faint glow that marks the break until the member heals. Sparks are rationed like the glints. | 70 ms flash, 450 ms recoil; embers swell in over 250 ms and die down over 2.6 s |
+| Collapse | Every member that has not snapped blinks red and white, with two white flashes. Then each of them glows a steady, slowly breathing red until a wave of darkness, spreading out from the failed member, reaches it, and fades out; there is no last flash. A few sparks die away above a dim red glow, which stays until the heal. Members that snapped keep their own snap effect. | 320 ms of blinking (two 80 ms white flashes), then up to 1.3 s for the wave to cross, 110 ms for each member to fade, 1.8 s of sparks |
+| Heal | A bright seam runs from both joints to the break, cooling behind it. Its head is soft, at least one LED wide, so it glides from LED to LED instead of hopping, and the member ends exactly at its resting look. | `healAnimMs` (1.5 s) |
 | Boot sweep | Red, green and blue wipe across the whole strip, then a white fade. Doubles as a wiring check: a pixel that shows the wrong colour has the wrong colour order. | 3 × 280 ms + 360 ms |
 | Fault | Amber double-blink every two seconds on the members that have lost their sensor (in model mode: on everything, when the loads can no longer be determined). | 2 s cycle |
-| Alarm | Everything alternates between red and white: a load cell is near its real rating. | 1.4 times per second, until the load comes off |
+| Alarm | Everything alternates between red and white: a load cell is near its real rating, or the sketch has raised its own alarm (`setAlarm()`). It works whatever drives the show, a demo included. | 1.4 times per second, until the load comes off or the sketch clears its alarm |
 
-Where a member breaks along its length is chosen at random at the moment it snaps, and the same point is used by the recoil, the embers and the heal.
+Where a member breaks along its length is chosen at random at the moment it snaps (near the middle for a buckle, anywhere in the middle half for a rupture), and the same point is used by the recoil, the embers and the heal.
 
 ### Flashing
 
-The sculpture stands in public, in the dark, at full LED brightness, and some visitors are photosensitive. No effect flashes a large part of the sculpture more than three times in any second, the general flash threshold of WCAG 2.3.1: the collapse flickers white twice, the alarm alternates 1.4 times a second, a warning pulse stays at or below 2 Hz, and a snap is a single flash on a single member. A unit test counts the flashes of each effect, so a later change cannot quietly break this.
+The sculpture stands in public, in the dark, at full LED brightness, and some visitors are photosensitive. No effect flashes more than three times in any second, neither on the sculpture as a whole nor on any one member: the general flash threshold of WCAG 2.3.1. A snap is a single flash on a single member, the collapse flashes white twice, the alarm alternates 1.4 times a second, and a warning pulse comes at most about 1.5 times a second. Random sparkle, which on a short member is the whole member blinking, is rationed: at most one LED in eight, never on a member of fewer than eight LEDs, and held for several frames rather than redrawn every frame.
 
-That is a design rule, not a medical clearance. If your venue has its own requirements for flashing light, `Behavior::snapEnabled = false` removes the snap and collapse effects altogether; what is left changes colour and brightness smoothly.
+A unit test, `lights_never_flash_more_than_three_times_a_second` in [test_light_sound.cpp](../tests/test_light_sound.cpp), counts flashes the way the guideline defines them: a change of at least a tenth of full brightness where the darker state is below 80 %, and at most six such changes (three flashes) in any one second. It measures every member and the whole strip, from the values sent to the LEDs:
+
+- on the triangle with 12 LEDs per member: the boot sweep, steady loads from 35 % to 99 % of capacity, the alarm, and a snap, collapse, wreck and heal;
+- on members of 1, 3 and 8 LEDs: steady loads from the warning to the critical band;
+- on members of 1, 2, 3, 5, 8, 12 and 30 LEDs, in all four palettes, with and without gamma correction: a snap, a buckle that brings the structure down, the wreck and the heal, four times over so that the breaks fall in different places;
+- on the 23-member bridge with 10 LEDs per member: damage, a collapse from one end, and the heal.
+
+A second test, `lights_that_travel_glide_from_led_to_led`, checks on members of 2 to 7 LEDs that the recoil of a snap only ever dims a member and that a heal brightens it once and dims it once: light that moves along a member does not flicker on the way.
+
+That is a design rule, not a medical clearance. If your venue has its own requirements for flashing light, `Behavior::snapEnabled = false` stops members from snapping under load, which removes the snap and collapse effects (the console's `break` still works), and `LightConfig::bootSweep = false` removes the boot sweep. What is left changes colour and brightness gradually, apart from the glints of a member near its limit, the short flash of the whole strip that confirms a tare or a calibration, the fault blink and the alarm.
 
 ### Power
 
-`LightConfig::maxMilliamps` is a budget for the whole strip. The engine estimates the current of every frame (`milliampsPerChannel`, 20 mA for WS2812B) and scales the frame down when it would exceed the budget, so a full-white flash cannot brown out the supply. `brightness` is a separate master dimmer. The estimate for the last frame is available as `lastMilliamps()` and in the telemetry.
+`LightConfig::maxMilliamps` is a budget for the whole strip. The engine estimates the current of every frame (`milliampsPerChannel`, 20 mA for WS2812B) and scales the frame down when it would exceed the budget, so a full-white flash cannot brown out the supply. `brightness` is a separate master dimmer. The estimate for the last frame is available as `lastMilliamps()`, and the console's [`status`](SERIAL_CONSOLE.md#status) command prints it (`leds <n>mA`); the telemetry stream does not carry it.
 
 Frames are produced at most every `frameMs` (20 ms, 50 per second).
 
@@ -107,7 +125,7 @@ The sound engine decides *when* something should be heard and how loud; an audio
 | Collapse | 7 | the structure becomes a mechanism |
 | Heal | 8 | healing starts |
 | Fault | 9 | a sensor is lost, or the loads can no longer be determined |
-| Alarm | 10 | a load cell is near its real rating; repeats every 0.7 s |
+| Alarm | 10 | a load cell is near its real rating, or the sketch has raised its own alarm; repeats every 0.7 s |
 | Tare | 11 | sensors were zeroed, or a cell was calibrated |
 
 Every sound carries an intensity (0 to 255) and a place (0 to 255, left to right across the sculpture), so a stereo or multi-speaker sink can put a snap where it happened.
@@ -126,11 +144,11 @@ where *u* is the utilization of the busiest intact member and du/dt its smoothed
 
 | Sink | Hardware | Character |
 |---|---|---|
-| `BuzzerAudio` (`ToneSequencer`) | a piezo or a small speaker on one pin | chiptune: clicks, sweeps and arpeggios. Costs almost nothing. |
-| `DfPlayer` | DFPlayer Mini with a micro-SD card and a speaker | the recorded sample pack in [`extras/sounds`](../extras/sounds). One sample at a time: louder events interrupt quieter ones, and creaks are rationed. |
+| `Buzzer<pin>` (`ToneSequencer`) | a piezo or a small speaker on one pin | chiptune: clicks, sweeps and arpeggios. Costs almost nothing. On the classic AVR boards, on the board profile's buzzer pin, Timer 1 makes the tone by itself. |
+| `DfPlayer` | DFPlayer Mini with a micro-SD card and a speaker | the synthesised sample pack in [`extras/sounds`](../extras/sounds). One sample at a time: a more important sound interrupts a less important one, and creaks are rationed. |
 | Telemetry | a PC or browser reading the serial stream | can layer everything, as the [simulator](SIMULATOR.md) does. |
 
-See [SOUND.md](SOUND.md) for the sample pack and how it was made.
+See [SOUND.md](SOUND.md) for the buzzer's timer, the sample pack and how it was made.
 
 ## On the LCD
 
@@ -161,4 +179,4 @@ ease off
 | `LightConfig::flow`, `attract`, `bootSweep` | on | off for a calmer piece |
 | `SoundConfig::creakDensity` | 128 | 0 for no creaks, 255 for a ship in a storm |
 
-The palette, brightness, power budget, sound and snapping can also be changed at run time from the [serial console](SERIAL_CONSOLE.md), and saved.
+The palette, brightness, power budget, sound and snapping can also be changed at run time from the [serial console](SERIAL_CONSOLE.md), and saved where the sketch keeps settings and the board can store them.

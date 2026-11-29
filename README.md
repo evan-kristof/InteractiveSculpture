@@ -18,11 +18,11 @@
 
 - **Shows every member from a few sensors.** Describe the truss once; a structural solver (the direct stiffness method, running on the microcontroller) turns two or five load cells into the force in three or twenty-three members. Or skip the model and give each member its own cell, as the original builds did.
 - **Fails like a structure.** Each member has a virtual capacity in tension and in buckling. Past it the member snaps, the solver re-distributes the load over what is left, and a truss with no redundancy left collapses. Nothing physical breaks.
-- **Light with meaning.** Colour for tension or compression, heat for utilization, bands that flow outwards where a member is pulled and inwards where it is squeezed. Four palettes, two of them chosen with colour-blind visitors in mind. A current limiter keeps the supply safe, and no effect flashes faster than three times a second.
+- **Light with meaning.** Colour for tension or compression, heat for utilization, bands that flow outwards where a member is pulled and inwards where it is squeezed. Four palettes, two of them chosen with colour-blind visitors in mind. A current limiter keeps the supply safe, and no effect flashes more than three times in any second, on the sculpture as a whole or on any one member.
 - **Sound.** Creaks that follow the *change* of load, a groan near the limit, a crack for rupture, a crunch for buckling, a crash, a chime when it heals. On a buzzer, or as samples on a DFPlayer Mini; the sample pack is in the repository.
-- **Runs on what you have.** One library for classic AVR boards (Uno, Nano, Mega, Leonardo), the Nano Every, Uno R4, SAMD, nRF52, ESP32, ESP8266, RP2040, Teensy 4 and STM32. Board differences live in one header.
-- **Built to be left alone.** Nothing blocks: no `delay()`, no waiting for a sensor. An unplugged load cell is detected and shown, not hung on. Calibration is per cell and survives power cycles. No heap.
-- **Tested.** 127 unit tests on the desktop, a parity check that runs the AVR build in a simulator and compares it line by line with the desktop build, and CI that compiles the examples for 18 boards.
+- **Written for the boards you have.** One library for classic AVR boards (Uno, Nano, Mega, Leonardo), the Nano Every, Uno R4, SAMD, nRF52, ESP32, ESP8266, RP2040, Teensy 4 and STM32. Default pins live in one header; the little code that depends on a board's Arduino core is in the Arduino glue.
+- **Built to be left alone.** No `delay()`, no waiting for a sensor, and the telemetry stream never waits for the serial port. An unplugged load cell is detected and shown, not hung on. Calibration is per cell and survives power cycles, except on the SAMD and mbed boards, which have no EEPROM. No heap.
+- **Tested.** 162 unit test cases on the desktop, built with GCC and with Clang; a parity check that runs the AVR build in a simulator and compares it line by line with the desktop build; a check of the AVR timer code in the same simulator; and a CI workflow, not yet run, that compiles the examples for 18 boards.
 
 ## Status
 
@@ -30,15 +30,16 @@ Version 3 is a rewrite of the 2020 and 2021 capstone sketches. Read this before 
 
 | Verified | How |
 |---|---|
-| Logic (solver, failure state machine, light and sound engines, HX711 driver, console, settings) | 127 host test cases, built with `-Werror` under AddressSanitizer and UBSan |
-| AVR builds: Uno, Nano, Mega, Leonardo | compiled with avr-gcc; sizes in [BOARDS.md](docs/BOARDS.md) |
+| Logic (solver, failure state machine, light and sound engines, HX711 driver, console, settings) | 162 host test cases (7004 checks), and the 27 truss and solver cases again with the solver built as on 2 KB boards (207 checks). All pass with GCC 13 under AddressSanitizer and UBSan, and with Clang 18 without them. Both builds of the library use `-Werror`. |
+| AVR builds: Uno, Nano, Mega, Leonardo | compiled locally with avr-gcc 7.3.0; sizes in [BOARDS.md](docs/BOARDS.md) |
 | AVR arithmetic agrees with desktop | the test program runs on a simulated ATmega2560 (simavr) with identical output |
+| AVR timers: the buzzer on Timer 1, `millis()` on a Mega with a long strip | measured on a simulated Uno and Mega (simavr) |
 | The whole chain, interactively | the browser simulator runs the same sources as WebAssembly |
 
 | Not yet verified | |
 |---|---|
 | **A physical sculpture** | Version 3 has not been run on real load cells and LEDs. [BRINGUP.md](docs/BRINGUP.md) is the step-by-step first power-up, written to find problems one at a time. |
-| Non-AVR boards | The sources are type-checked against the Arduino core API, and CI has a compile job for each board. Until that workflow has run green on GitHub, treat those boards as "should build". |
+| Nano Every and 32-bit boards | Not compiled yet. CI has a compile job for each board, but it has not run. Until it has run green on GitHub, treat the code for these boards as unchecked, above all the parts written for one family only (the ESP32 critical section and DFPlayer pins, the STM32 EEPROM calls, `BoardStorage::commit()` on the boards that emulate EEPROM in flash). How `millis()` fares on them while a long LED strip is written has not been measured either. |
 | The sound pack by ear | The samples are synthesised and were tuned by measurement, not by listening. Replace any you do not like ([SOUND.md](docs/SOUND.md)). |
 
 ## Try it without hardware
@@ -78,12 +79,13 @@ using namespace itruss;
 const uint8_t kMembers = 3;
 const uint8_t kPixelsPerMember = 12;
 const uint8_t kHxData[] = ITRUSS_PIN_HX_DATA;
+ITRUSS_REQUIRE_HX_PINS(kHxData, kMembers);
 
 ArduinoHal hal;
 LoadCellArray<kMembers> cells(hal, ITRUSS_PIN_HX_CLOCK, kHxData);
 Adafruit_NeoPixel strip(kMembers * kPixelsPerMember, ITRUSS_PIN_PIXELS, NEO_GRB + NEO_KHZ800);
 NeoPixelSink<Adafruit_NeoPixel> pixels(strip);
-BuzzerAudio buzzer(ITRUSS_PIN_BUZZER);
+Buzzer<ITRUSS_PIN_BUZZER> buzzer;
 DirectSculpture<kMembers> sculpture;
 
 void setup() {
@@ -128,30 +130,30 @@ for (uint8_t k = 0; k < 5; ++k) sculpture.addLoadSensor(k);
 | Sketch | What it is | Smallest board |
 |---|---|---|
 | [`Minimal`](examples/Minimal/Minimal.ino) | The sketch above | Uno |
-| [`ClassicTriangle`](examples/ClassicTriangle/ClassicTriangle.ino) | The original sculpture, complete: stored calibration, button, console | Uno |
-| [`TwoCellTriangle`](examples/TwoCellTriangle/TwoCellTriangle.ino) | Two cells, three members: the smallest use of the solver | Uno |
-| [`PrattBridge`](examples/PrattBridge/PrattBridge.ino) | The bridge in the video: 23 members from 5 cells, LCD, optional DFPlayer | Mega, or any 32-bit board |
+| [`ClassicTriangle`](examples/ClassicTriangle/ClassicTriangle.ino) | The original sculpture, complete: stored calibration (except on a Leonardo or Micro), button, and a console on boards bigger than an Uno | Uno |
+| [`TwoCellTriangle`](examples/TwoCellTriangle/TwoCellTriangle.ino) | Two cells, three members: the smallest use of the solver | Uno (too big for a Nano or a Leonardo) |
+| [`PrattBridge`](examples/PrattBridge/PrattBridge.ino) | The bridge in the video: 23 members from 5 cells, console, optional DFPlayer | Mega, or a 32-bit board other than the ESP8266; CI's build for the Nano Every includes it too |
 | [`SimulatedDemo`](examples/SimulatedDemo/SimulatedDemo.ino) | No sensors: plays a scripted load so you can see every effect on your LEDs | Uno |
 | [`Calibration`](examples/Calibration/Calibration.ino) | Tare, calibrate and store, over serial | Uno |
 | [`SelfTest`](examples/SelfTest/SelfTest.ino) | Wiring check for LEDs, buzzer, button and load cells | Uno |
-| [`Legacy2021Hardware`](examples/Legacy2021Hardware/Legacy2021Hardware.ino) | The new firmware on the 2021 build's wiring, unchanged | Mega |
+| [`Legacy2021Hardware`](examples/Legacy2021Hardware/Legacy2021Hardware.ino) | The new firmware on the 2021 build's wiring, unchanged, with its LCD | Mega |
 
 ## Boards
 
-| Family | Boards compiled in CI | Notes |
+| Family | Boards in the CI compile job | Notes |
 |---|---|---|
-| AVR | Uno, Nano, Leonardo, Mega 2560 | Uno and Nano run the triangle sketches; `PrattBridge` needs a Mega |
+| AVR | Uno, Nano, Leonardo, Mega 2560 | The Uno builds every example except `PrattBridge` and `Legacy2021Hardware`, which need a Mega; the Nano and Leonardo also leave out `TwoCellTriangle` |
 | megaAVR | Nano Every | |
 | Renesas | Uno R4 Minima, Uno R4 WiFi | |
-| SAMD21 | Nano 33 IoT, MKR Zero | 3.3 V logic: level-shift the LED data line |
-| nRF52840 | Nano 33 BLE | 3.3 V |
+| SAMD21 | Nano 33 IoT, MKR Zero | 3.3 V; no EEPROM, so settings are not kept |
+| nRF52840 | Nano 33 BLE | 3.3 V; no EEPROM |
 | ESP32 | ESP32, ESP32-S3, ESP32-C3 | 3.3 V |
-| ESP8266 | NodeMCU | 3.3 V |
-| RP2040 | Raspberry Pi Pico (both cores) | 3.3 V |
+| ESP8266 | NodeMCU | 3.3 V; pins for three load cells, so no `PrattBridge` |
+| RP2040 | Raspberry Pi Pico (both cores) | 3.3 V; no EEPROM with the Arduino mbed core |
 | i.MX RT | Teensy 4.0 | 3.3 V |
 | STM32 | Nucleo-64 F411RE | 3.3 V |
 
-Pins, measured flash and RAM, and what "compiled" does and does not mean: [BOARDS.md](docs/BOARDS.md).
+On a 3.3 V board, a strip powered from 5 V may need a level shifter in its data line ([WIRING.md](docs/WIRING.md#33-v-boards)). Pins, measured flash and RAM, and what "compiled" does and does not mean: [BOARDS.md](docs/BOARDS.md).
 
 ## How it works
 
@@ -160,7 +162,7 @@ load cells ──► applied loads ──► force in every member ──► sha
  (a few)       (least squares)    (direct stiffness)        (virtual limits)
 ```
 
-The firmware carries a small model of the truss. A unit load at each load point is solved once and stored as an influence matrix, so at run time every member force is a few multiplications; that is how an 8-bit board does this fifty times a second. A snap removes the member from the model and solves again; if the stiffness matrix can no longer be factorised, what is left is a mechanism, and that is the collapse. [THEORY.md](docs/THEORY.md) has the details and a worked example.
+The firmware carries a small model of the truss. A unit load at each load point is solved once and stored as an influence matrix, so at run time every member force is a few multiplications; that is how an 8-bit board does this fifty times a second. A snap removes the member from the model and solves again; if too few members are left to hold every joint, or the stiffness matrix can no longer be factorised, what is left is a mechanism, and that is the collapse. [THEORY.md](docs/THEORY.md) has the details and a worked example.
 
 ## Documentation
 
@@ -178,7 +180,8 @@ The firmware carries a small model of the truss. A unit load at each load point 
 | [Sound](docs/SOUND.md) | The sample pack, the DFPlayer card, making your own |
 | [Simulator](docs/SIMULATOR.md) | Running it, what is real in it, rendering the film |
 | [Architecture](docs/ARCHITECTURE.md) | How the code is organised, and how to extend it |
-| [Review of the 2020/2021 code](docs/REVIEW.md) | What was wrong, and what was done about it |
+| [Tests](tests/README.md) | What is tested and how, and what has not been verified yet |
+| [Review](docs/REVIEW.md) | What was wrong with the 2020 and 2021 code and with the first development build of version 3, and what was done about it |
 | [Ideas](docs/IDEAS.md) | Where this could go next |
 
 ## Repository layout
@@ -189,7 +192,7 @@ examples/       sketches
 tests/          host unit tests
 simulator/      the browser simulator (firmware as WebAssembly, 3D scene)
 tools/          sound synthesis, soundtrack mixer, film renderer
-extras/         sample pack, AVR parity check, the original 2020 and 2021 sketches
+extras/         sample pack, AVR parity and timer checks, the original 2020 and 2021 sketches
 docs/           documentation and media
 ```
 

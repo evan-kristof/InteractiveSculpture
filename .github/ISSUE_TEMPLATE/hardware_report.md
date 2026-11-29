@@ -4,7 +4,7 @@ about: You ran the first power-up checklist on a real build (good news is welcom
 labels: hardware-report
 ---
 
-Thank you. Version 3 has had little time on real hardware, so every report helps.
+Thank you. Version 3 has not yet been run on real hardware, so every report helps.
 
 **The build**
 

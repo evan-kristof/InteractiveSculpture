@@ -26,11 +26,14 @@ The last field is the result of `begin()` in words. If the sketch's truss cannot
 | `ConfigError` | Banner text |
 |---|---|
 | `kConfigOk` | `ok` |
-| `kConfigEmpty` | `no members defined` |
+| `kConfigEmpty` | `nothing to solve: no members, or no free joint` |
 | `kConfigUnstable` | `truss is a mechanism: check supports and bracing` |
 | `kConfigUnobservable` | `sensors cannot resolve the load points` |
 | `kConfigNoMemory` | `Sculpture<> sizes too small for this truss` |
+| `kConfigBadSensor` | `a sensor names a member or load point that does not exist` |
 | `kConfigNotStarted` | `begin() has not been called` |
+
+What each one means and how to fix it is in [Troubleshooting](TROUBLESHOOTING.md#begin-returns-an-error).
 
 A console without a `structure` target (the Calibration example) prints only `Interactive Truss 3.0.0` and `type 'help'`.
 
@@ -38,24 +41,26 @@ A console without a `structure` target (the Calibration example) prints only `In
 
 | Example | Console | Notes |
 |---|---|---|
-| [Calibration](../examples/Calibration/Calibration.ino) | always | Load cells and settings only, no structure. Starts with `watch` on. |
-| [ClassicTriangle](../examples/ClassicTriangle/ClassicTriangle.ino) | `USE_CONSOLE` | Settings, no demo player. |
-| [TwoCellTriangle](../examples/TwoCellTriangle/TwoCellTriangle.ino) | `USE_CONSOLE` | No settings store and no demo player: `save`, `load` and `demo` answer that they are not available. |
+| [Calibration](../examples/Calibration/Calibration.ino) | always | Load cells and settings only, no structure. Starts with `watch` on. Its `save` stores the calibration and nothing else. |
+| [ClassicTriangle](../examples/ClassicTriangle/ClassicTriangle.ino) | `USE_CONSOLE` | Settings (unless built with `USE_SETTINGS` 0), no demo player. |
+| [TwoCellTriangle](../examples/TwoCellTriangle/TwoCellTriangle.ino) | `USE_CONSOLE` | Settings, no demo player: `demo` answers `no demo player`. |
 | [PrattBridge](../examples/PrattBridge/PrattBridge.ino) | always | Settings and demo player. |
 | [Legacy2021Hardware](../examples/Legacy2021Hardware/Legacy2021Hardware.ino) | always | Settings, no demo player. |
 
 `Minimal`, `SimulatedDemo` and `SelfTest` have no console.
 
-In ClassicTriangle and TwoCellTriangle the console is controlled by a macro at the top of the sketch:
+In ClassicTriangle and TwoCellTriangle the console is controlled by a macro at the top of the sketch (this is ClassicTriangle's; TwoCellTriangle's comment says 13 KB):
 
 ```cpp
-// The serial console needs about 9 KB of flash: on wherever there is room for it.
+// The serial console needs about 12 KB of flash: on wherever there is room for it.
 #ifndef USE_CONSOLE
 #define USE_CONSOLE ITRUSS_BOARD_BIG
 #endif
 ```
 
-`ITRUSS_BOARD_BIG` comes from [BoardProfile.h](../src/itruss/boards/BoardProfile.h). It is 0 on the classic 8-bit AVR boards other than the Mega (Uno, Nano, Leonardo, Micro) and 1 on everything else, so on an Uno or Nano these two sketches have no console. Calibrate those boards with the Calibration example, whose `save` stores the result in EEPROM where the other sketches read it at start-up (see [calibration](CALIBRATION.md)). To force the console off on a big board, define `USE_CONSOLE` as 0, for instance by editing the sketch; the CI workflow is set up to build both sketches that way for the Mega with `-DUSE_CONSOLE=0`.
+The figures are measured on a Mega: ClassicTriangle is 39194 B with the console and 26598 B without, TwoCellTriangle 46028 B and 32638 B.
+
+`ITRUSS_BOARD_BIG` comes from [BoardProfile.h](../src/itruss/boards/BoardProfile.h). It is 0 on the classic 8-bit AVR boards other than the Mega (Uno, Nano, Leonardo, Micro) and 1 on everything else, so on those boards these two sketches have no console. Calibrate them with the Calibration example, whose `save` stores the result in EEPROM. ClassicTriangle reads it at start-up there, except on a Leonardo or Micro; TwoCellTriangle without its console reads no stored settings, so copy the scales from `status` into the sketch (see [calibration](CALIBRATION.md#boards-without-eeprom)). To force the console off on a big board, define `USE_CONSOLE` as 0, for instance by editing the sketch; the CI workflow is set up to build both sketches that way for the Mega with `-DUSE_CONSOLE=0`.
 
 ### Adding it to your own sketch
 
@@ -70,7 +75,7 @@ ConsoleTargets consoleTargets() {
   t.sound = &sculpture.sound();
   t.cells = &cells;
   t.demo = &demo;          // optional: enables `demo on|off`
-  t.settings = &settings;  // optional: enables `save` and `load`
+  t.settings = &settings;  // optional: enables `save`, `load` and `wipe`
   return t;
 }
 Console console(serialPort, consoleTargets());
@@ -89,15 +94,16 @@ void loop() {
 }
 ```
 
-`console.execute(const char* line, uint32_t nowMs)` runs one line as if it had been typed; `console.setStreamMs(uint16_t periodMs)` and `console.setWatch(bool on)` do what `stream` and `watch` do, except that `setStreamMs()` takes the period as given (no 20 ms floor). The full class is in [API](API.md#serial-console).
+`console.execute(const char* line, uint32_t nowMs)` runs one line as if it had been typed; `console.setStreamMs(uint16_t periodMs)` and `console.setWatch(bool on)` do what `stream` and `watch` do, and `setStreamMs()` applies the same 20 ms floor. The full class is in [API](API.md#serial-console).
 
 ## Typing commands
 
-- A line ends at a carriage return or a line feed, so any line-ending setting of the serial monitor works. Empty lines are ignored.
+- A line ends at a carriage return or a line feed, so the serial monitor's Newline, Carriage return and Both NL & CR settings all work; with "No line ending" nothing is ever run. Empty lines are ignored.
 - Backspace (8) and DEL (127) remove the last character. Other control characters are dropped.
 - A line holds at most 39 characters. Anything typed beyond that is discarded, and the first 39 characters are run when the line ends.
 - Command words are not case sensitive (`SOUND ON` works). Words are separated by spaces or tabs. Anything after the last argument a command uses is ignored.
 - Numbers are decimal, with an optional sign and decimal point (`-0.17`, `+3`, `1500`). There is no exponent notation.
+- Member and cell numbers, and the values of `stream`, `palette`, `bright` and `power`, must be whole numbers: `break 1.5` and `power 1500.5` are refused like a number out of range.
 - **Member and cell numbers are 1-based** on the console: `M1` is member 0, `cell 1` is load cell 0. The JSON stream uses 0-based indices.
 - The console reads at most 32 bytes per `update()` call so that typing can never stall the lights.
 
@@ -134,29 +140,29 @@ A command that is not recognised gets `unknown command - type 'help'`. Where a c
 |---|---|---|---|
 | `help`, `?` | none | none | the list above |
 | `status` | none | none | see [status](#status) |
-| `stream <ms>` | 0, or 20 to 60000 | `structure` for output | `stream <ms> ms` |
+| `stream <ms>` | 0, or 1 to 60000 (below 20 raised to 20) | `structure` for output | `stream <ms> ms` |
 | `watch [on\|off]` | optional | `cells` for output | `watch on` / `watch off` |
 | `tare` | none | `cells` | `taring - keep hands off` |
 | `cal <n> <force>` | cell 1..count, signed force | `cells` | `cell <n> scale <x>  ('save' to keep)` |
 | `scale <n> <counts>` | cell 1..count, counts per unit | `cells` | `ok` |
 | `limit <t> [c]` | positive forces | `structure` | `ok` |
 | `snap [on\|off]` | optional | `structure` | `snap on` / `snap off` |
-| `break <n>` | member 1..count | `structure` | `snap!` |
+| `break <n>` | member 1..count | `structure` | `snap!` / `not now: already broken, or the structure is down or healing` |
 | `heal` | none | `structure` | `ok` |
 | `palette [id]` | 0..3 | `lights` | `palette <id>` |
 | `bright [level]` | 0..255 | `lights` | `bright <level>` |
 | `power [mA]` | 0..65000 | `lights` | `power <mA> mA` |
 | `sound [on\|off]` | optional | `sound` | `sound on` / `sound off` |
 | `demo [on\|off]` | optional | `demo` and `structure` | `demo on` / `demo off` |
-| `save` | none | `settings` | `saved` |
+| `save` | none | `settings` | `saved` / `NOT saved: no working storage on this board` |
 | `load` | none | `settings` | `loaded` / `nothing valid stored` |
 | `wipe` | none | `settings` | `stored settings erased` |
 
-When a target is missing: `tare`, `cal` and `scale` reply `no load cells attached`; `save` and `load` reply `no settings store on this board`; `demo` replies `no demo player`; `limit` and `break` print their usage line. `palette`, `bright` and `power` without lights report 0, and `snap` and `sound` without their target report `off`. `wipe` replies `stored settings erased` even when there is no settings store.
+When a target is missing: `tare`, `cal` and `scale` reply `no load cells attached`; `save`, `load` and `wipe` reply `this sketch keeps no settings`; `demo` replies `no demo player`; `limit` and `break` print their usage line. `palette`, `bright` and `power` without lights report 0, and `snap` and `sound` without their target report `off`.
 
 ### `status`
 
-Prints the structure, then every member, then every load cell. The first line holds the state (`rest`, `active`, `collapsed`, `healing` or `fault`), ` ALARM` if a load cell is near its rated capacity, the number of broken members, the highest utilization among the intact members, and the estimated LED current of the last frame. In model mode a line per load point follows (`load <k> <value>`), then one line per member: `T` or `C`, the force to two decimals and the utilization in percent; a snapped member shows `BUCKLED` or `RUPTURED` instead, and a direct-mode member whose cell has stopped delivering gets `  SENSOR FAULT`. Each load cell line shows the last raw reading, the zero, the scale (counts per unit), the force to three decimals, and `FAULT <code>` if the cell is not valid.
+Prints the structure, then every member, then every load cell. The first line holds the state (`rest`, `active`, `collapsed`, `healing` or `fault`), ` ALARM` while the alarm is on (a load cell near its rated capacity, or the sketch's own `setAlarm()`), the number of broken members, the highest utilization among the intact members, and the estimated LED current of the last frame. In model mode a line per load point follows (`load <k> <value>`), then one line per member: `T` or `C`, the force to two decimals and the utilization in percent; a snapped member shows `BUCKLED` or `RUPTURED` instead, and a direct-mode member whose cell has stopped delivering gets `  SENSOR FAULT`. Each load cell line shows the last raw reading, the zero, the scale (counts per unit), the force to three decimals, and `FAULT <code>` if the cell is not valid.
 
 ```text
 > status
@@ -181,7 +187,7 @@ The numbers above are illustrative (a 10 lb load on the apex of the model-mode t
 
 ### `stream <ms>`
 
-Starts the [telemetry stream](#the-telemetry-stream) with one line every `<ms>` milliseconds; `stream 0` stops it. Values from 1 to 19 are raised to 20 (50 lines a second at most). A value above 60000, a negative value or a missing number leaves the period unchanged, so `stream` on its own reports the current period. The stream is off at power-up.
+Starts the [telemetry stream](#the-telemetry-stream) with one line every `<ms>` milliseconds; `stream 0` stops it. Values from 1 to 19 are raised to 20 (50 lines a second at most). A value above 60000, a negative value, a fraction or a missing number leaves the period unchanged, so `stream` on its own reports the current period. The stream is off at power-up. The first line comes one period after the command. The port can make the real rate lower than asked: a line is only started when the previous one has gone ([pacing](#things-to-know-about-the-stream)).
 
 ```text
 > stream 100
@@ -207,7 +213,7 @@ watch off
 
 ### `tare`
 
-Zeroes every load cell. The tare is non-blocking: each cell averages its next 8 conversions (`LoadCellArrayBase::tareAll()` default), so keep hands off for about a second at 10 samples per second. A cell that is not answering does not hold the others up.
+Zeroes every load cell. The tare is non-blocking: each cell averages its next 8 conversions (`LoadCellArrayBase::tareAll()` default), so keep hands off for about a second at 10 samples per second. A cell that is not answering does not hold the others up. A cell that drops out before its tare is complete keeps its old zero, and so does a cell that is out when you type `tare`: the tare is not kept for later. Only a cell that has not been tared at all since power-up gets its first tare when it comes back ([calibration](CALIBRATION.md#tare)).
 
 ```text
 > tare
@@ -223,7 +229,7 @@ Calibrates cell `n` against the force acting on it right now, and sets its count
 cell 2 scale 2000.00  ('save' to keep)
 ```
 
-`cal 9 1` (no such cell) or `cal 2` (no force) reply `usage: cal <cell> <force>   e.g. cal 1 -0.17`. The calibration is refused with `reading too close to zero - apply the load first` when the reading differs from the zero by fewer than 400 counts, but also when the force is zero, the cell is faulted, still taring, or has delivered fewer than three samples ([LoadCell.cpp](../src/itruss/drivers/LoadCell.cpp)). What force to type for each member is worked out in [calibration](CALIBRATION.md).
+`cal 9 1` (no such cell), `cal 1.5 2` (not a whole number) or `cal 2` (no force) reply `usage: cal <cell> <force>   e.g. cal 1 -0.17`. The calibration is refused with `reading too close to zero - apply the load first` when the reading differs from the zero by fewer than 400 counts, but also when the force is zero, the cell is faulted, still taring, or has delivered fewer than three samples ([LoadCell.cpp](../src/itruss/drivers/LoadCell.cpp)). What force to type for each member is worked out in [calibration](CALIBRATION.md).
 
 ### `scale <n> <counts>`
 
@@ -236,7 +242,7 @@ ok
 
 ### `limit <t> [c]`
 
-Sets the virtual capacity of **every** member: `<t>` in tension, `[c]` in compression. If `[c]` is missing or not positive, the tension value is used for both. A tension value that is missing or not positive replies `usage: limit <tension> [compression]`. Works in model mode (`TrussModel::setCapacity()`) and direct mode (`Structure::setDirectCapacity()`). Per-member limits and slenderness-based limits can only be set in the sketch.
+Sets the virtual capacity of **every** member: `<t>` in tension, `[c]` in compression. If `[c]` is missing or not positive, the tension value is used for both. A tension value that is missing or not positive replies `usage: limit <tension> [compression]`. Works in model mode (`TrussModel::setCapacity()`) and direct mode (`Structure::setDirectCapacity()`). It also updates the automatic "hands off" threshold, which follows the weakest member (`Structure::capacitiesChanged()`). Per-member limits and slenderness-based limits can only be set in the sketch.
 
 ```text
 > limit 30 12
@@ -249,7 +255,7 @@ Limits are not part of the stored settings; see [below](#what-save-load-and-wipe
 
 ### `snap on|off`
 
-Switches virtual failure on or off (`Behavior::snapEnabled`). With snapping off, members still warn and glow but never break. Without an argument it reports the current setting.
+Switches virtual failure on or off (`Behavior::snapEnabled`). With snapping off, members still warn and glow but never break under load; `break` still works. Without an argument it reports the current setting.
 
 ```text
 > snap off
@@ -260,16 +266,20 @@ snap off
 
 ### `break <n>`
 
-Snaps member `n` at once. The failure mode follows the sign of its current force: compression buckles, anything else ruptures. In a determinate truss such as the triangle this collapses the structure. The command replies `usage: break <member>` if the number is out of range, the member is already broken, the structure is collapsed or healing, or the structure has not been started.
+Snaps member `n` at once. The failure mode follows the sign of its current force: compression buckles, anything else ruptures. In a determinate truss such as the triangle this collapses the structure. A member broken this way while nobody touches the sculpture heals by itself like any other, `healDelayMs` (2.5 s) after the break.
+
+The command replies `usage: break <member>` if the number is missing, not a whole number or out of range (or the console has no structure), and `not now: already broken, or the structure is down or healing` if the member is already broken, the structure is collapsed, healing or in a sensor fault, or it has not been started.
 
 ```text
 > break 2
 snap!
+> break 2
+not now: already broken, or the structure is down or healing
 ```
 
 ### `heal`
 
-Mends every broken member now, through the usual heal animation (`Structure::heal()`). Replies `ok` whether or not anything was broken.
+Mends every broken member now, through the usual heal animation (`Structure::heal()`). During a sensor fault it mends them without the animation, and the fault stays on show until the cell is back. Replies `ok` whether or not anything was broken.
 
 ### `palette <0-3>`
 
@@ -331,7 +341,7 @@ demo on
 
 ### `save`, `load`, `wipe`
 
-`save` writes the current settings to the board's EEPROM (or its flash emulation) and replies `saved`. `load` reads them back and replies `loaded`, or `nothing valid stored` if there is no usable record. `wipe` invalidates the stored record and replies `stored settings erased`.
+`save` writes the parts of the settings that the sketch owns to the board's EEPROM (or its flash emulation), keeps the other parts of the record as they were, commits the record and reads it back. It replies `saved` if the memory accepted the record and it reads back intact. Otherwise it replies `NOT saved: no working storage on this board`: on a board without EEPROM, when the flash refuses the write (on the ESP32, ESP8266 and RP2040 the result of `EEPROM.commit()` says so), or when the record does not read back intact. `load` reads the record and replies `loaded` if it applied anything from it, and `nothing valid stored` if there is no usable record or nothing in it for this sketch. `wipe` invalidates the stored record and replies `stored settings erased`, or `NOT erased: no working storage on this board` if the memory refused the change or a valid record is still there. A sketch with more than 30 load cells cannot save (`Settings::kMaxCells`): `save` then replies `NOT saved: a record holds 30 load cells at most` and writes nothing. In a sketch that gave the console no `Settings` object, all three reply `this sketch keeps no settings`.
 
 ```text
 > bright 42
@@ -350,35 +360,40 @@ nothing valid stored
 
 ## What `save`, `load` and `wipe` keep
 
-The record is laid out in [Settings.cpp](../src/itruss/app/Settings.cpp), little endian, starting at the `baseAddress` given to `Settings` (default 0):
+The record is laid out in [Settings.cpp](../src/itruss/app/Settings.cpp), starting at the `baseAddress` given to `Settings` (default 0):
 
 | Offset | Size | Content |
 |---|---|---|
 | 0 | 2 | magic `iT` (0x69, 0x54) |
-| 2 | 1 | record version (`Settings::kVersion`, 1) |
-| 3 | 1 | number of load cells |
-| 4 | 1 | palette id |
-| 5 | 1 | brightness |
-| 6 | 2 | LED current budget, mA |
-| 8 | 1 | flags: bit 0 snap, bit 1 sound, bit 2 flow, bit 3 attract |
-| 9 | 1 | creak density (`SoundConfig::creakDensity`) |
-| 10 | 2 | reserved, 0 |
+| 2 | 1 | record version (`Settings::kVersion`, 2) |
+| 3 | 1 | number of load cells; 0 = no calibration stored |
+| 4 | 1 | parts held: bit 0 lights, bit 1 sound, bit 2 behaviour |
+| 5 | 1 | palette id; 0xFF = a custom palette was in use (left alone on loading) |
+| 6 | 1 | brightness |
+| 7 | 2 | LED current budget, mA, low byte first |
+| 9 | 1 | flags: bit 0 snap, bit 1 sound, bit 2 flow, bit 3 attract |
+| 10 | 1 | creak density (`SoundConfig::creakDensity`) |
+| 11 | 1 | reserved, 0 |
 | 12 | 8 per cell | `float` counts per unit, then `int32_t` zero |
-| last | 2 | CRC-16/CCITT of everything before it |
+| last | 2 | CRC-16/CCITT of everything before it, low byte first |
 
-`Settings::size(cellCount)` gives the length: 12 + 8 per cell + 2, so 38 bytes for three cells. `BoardStorage::begin()` reserves 256 bytes on the cores that emulate EEPROM in flash.
+The scale and zero are stored as the board holds them in memory: a record is only read back by the board that wrote it. `Settings::size(cellCount)` gives the length: 12 + 8 per cell + 2, so 38 bytes for three cells. A record holds at most 30 cells (`Settings::kMaxCells`); with more, `save` stores nothing and answers `NOT saved: no working storage on this board`. `BoardStorage::begin()` reserves 256 bytes by default on the ESP32, ESP8266 and RP2040, which emulate EEPROM in flash, and `Settings::size(30)` is 254 bytes, so the largest record fits there at the default base address.
+
+The record is made of parts, and it remembers which ones it holds: the calibration (bytes 3 and 12 on), lights (palette, brightness, LED budget, and the flow and attract flags), sound (the sound flag and creak density) and behaviour (the snap flag). `save` writes the parts for which the console has a target (`cells`, `lights`, `sound`, `structure`) and keeps the others as stored; `load` applies the parts the record holds and the console has a target for.
 
 So **stored**: each cell's scale and zero, the palette, the brightness, the LED budget, snapping and sound on/off, and the `flow`, `attract` and creak-density settings (the last three have no console command; they are saved as the sketch set them). **Not stored**: member limits (`limit`), the stream period, `watch`, the demo, and everything else the sketch sets in `setup()`.
 
-- `save` only rewrites bytes that changed, to spare the EEPROM.
-- `load` applies nothing unless the magic, the version, the number of load cells and the CRC all match. A record saved by a sketch with a different number of cells is ignored.
+- `save` only rewrites bytes that changed, to spare the EEPROM, commits once, and reads the whole record back before it answers. On the ESP32, ESP8266 and RP2040 it answers `NOT saved` at once if the commit fails; on the STM32 the commit reads the flash back, so the check sees what the flash holds.
+- The Calibration example's console has only `cells`: its `save` stores the calibration and nothing else, and leaves the palette, budget and switches of the sculpture's own sketch alone.
+- `load` applies nothing unless the magic, the version and the CRC match and, if the record holds calibration, it is for as many cells as the sketch has. A record saved for a different number of cells, or by the first development build (record version 1), is ignored. It answers `loaded` only if it applied at least one part: in the Calibration example, only if the record holds calibration.
 - `wipe` overwrites the first byte of the record, so `load` finds nothing valid afterwards.
 - The examples that have a structure call `settings.load()` in `setup()` before `sculpture.begin()`, then `cells.tareAll()`. A stored zero is therefore replaced by the power-up tare; the stored scale is what matters.
-- On boards without an EEPROM library (SAMD, mbed; see `ITRUSS_HAS_EEPROM` in [Peripherals.h](../src/itruss/arduino/Peripherals.h)) `BoardStorage` keeps nothing: `save` still replies `saved`, but `load` finds nothing. Put the scales from `status` into the sketch with `setCalibration()` instead.
+- On boards without an EEPROM library (SAMD, mbed; see `ITRUSS_HAS_EEPROM` in [Peripherals.h](../src/itruss/arduino/Peripherals.h)) `BoardStorage` keeps nothing: `save` replies `NOT saved: no working storage on this board`, and `load` finds nothing. Put the scales from `status` into the sketch with `setCalibration()` instead.
+- There is one copy of the record: a reset or power cut during the fraction of a second that `save` takes can leave it damaged, and the sketch then starts with its built-in defaults. Note the numbers `status` prints after calibrating.
 
 ## The telemetry stream
 
-After `stream <ms>` the console prints one JSON object per line, every `<ms>` milliseconds, plus one line per event as it happens. Nothing is printed while the stream is off, events included. A console without a `structure` target prints no telemetry.
+After `stream <ms>` the console prints one JSON object per line, every `<ms>` milliseconds or as often as the port can carry the lines ([pacing](#things-to-know-about-the-stream)), plus one line per event as it happens. Nothing is printed while the stream is off, events included. A console without a `structure` target prints no telemetry.
 
 ### Telemetry line
 
@@ -390,15 +405,15 @@ The values are illustrative (same situation as the `status` example above); the 
 
 | Key | Type | Unit | Meaning |
 |---|---|---|---|
-| `t` | integer | ms | the `nowMs` passed to `console.update()`, normally `millis()` |
+| `t` | unsigned integer | ms | the `nowMs` passed to the `console.update()` that started the line, normally `millis()`; it wraps to 0 after 49.7 days |
 | `s` | integer | | `StructureState`: 0 `kStateRest`, 1 `kStateActive`, 2 `kStateCollapsed`, 3 `kStateHealing`, 4 `kStateFault` |
-| `a` | 0 or 1 | | 1 while the hardware-protection alarm is on (a load cell near its rated capacity) |
+| `a` | 0 or 1 | | 1 while the alarm is on: a load cell near its rated capacity, or the sketch's own `setAlarm()` |
 | `L` | array of numbers, 2 decimals | force units (lb in the examples) | the load at each load point, in load-point order. Empty (`[]`) in direct mode |
 | `F` | array of numbers, 2 decimals | force units | the smoothed axial force in each member, in member order; positive = tension, negative = compression |
-| `U` | array of integers | percent | utilization of each member, `|force| / capacity`, rounded. 100 = at its limit. 0 for a member without a limit and for a snapped member |
+| `U` | array of integers | percent | utilization of each member, `\|force\| / capacity`, rounded. 100 = at its limit. 0 for a member without a limit and for a snapped member |
 | `P` | array of integers | | `MemberPhase` of each member: 0 `kMemberOk`, 1 `kMemberWarning`, 2 `kMemberCritical`, 3 `kMemberSnapped`, 4 `kMemberHealing` |
 
-`F`, `U` and `P` have one entry per member, so a three-member triangle gives three entries and the PrattBridge gives 23.
+`F`, `U` and `P` have one entry per member, so a three-member triangle gives three entries and the PrattBridge gives 23. A value in `L`, `F` or `U` that is not a number (or lies beyond ±4e9) is sent as `null`, so every line is valid JSON.
 
 ### Event line
 
@@ -408,7 +423,7 @@ The values are illustrative (same situation as the `status` example above); the 
 
 | Key | Meaning |
 |---|---|
-| `t` | time in ms |
+| `t` | time in ms, unsigned, as in a telemetry line |
 | `e` | event name, from the table below |
 | `i` | `Event::index`, **0-based** (member, sensor or 0) |
 | `v` | `Event::value` (0 unless listed) |
@@ -447,10 +462,11 @@ The `snap` event line comes before the `snap!` reply because the event is raised
 
 ### Things to know about the stream
 
-- Command replies, the banner and `watch` lines share the port with the stream. A program should treat only lines that start with `{` as telemetry.
-- The console prints through `TextPort::writeByte()`. With `StreamPort` that is `Stream::write()`, which on most Arduino cores waits when the transmit buffer is full. Keep the period long enough for the line to fit; a 23-member bridge line is several times longer than a triangle line.
-- `t` is printed as a signed 32-bit number, so it turns negative after about 24.8 days of uptime.
-- A non-finite force would be printed as `nan` or `inf`, which is not valid JSON. A reader should catch the parse error rather than stop.
+- **Pacing.** Telemetry never waits for a serial port that reports its free buffer space. The console writes a line a piece at a time, and starts a piece only while the port's send buffer has at least 20 bytes free, enough for the longest piece: the time stamp with the opening brace (`{"t":` and up to ten digits, 15 bytes), the state and alarm flag with the start of the loads (`,"s":1,"a":0,"L":[`, 18 bytes), or a number with its comma (at most 15 bytes). `StreamPort` asks the stream with `availableForWrite()` (`TextPort::writeRoom()`). A host test drains the port at 5, 7, 13 and 21 bytes every 5 ms and checks that nothing is ever written into a full buffer. A new line starts only when the last one has gone, so the real rate is limited by the port: the 23-member bridge's line is about 300 bytes, about 26 ms at 115200 baud, so there `stream 20` gives fewer lines than asked for. Go by the time stamps `t`, not by the period.
+- A stream that cannot tell how much room it has (`SoftwareSerial`, for one, always answers 0) is written in one go, a whole line at a time, and the sketch waits while it goes out.
+- Command replies, event lines and `watch` lines are written at once and may wait for the port. Each of them first finishes a telemetry line that is half sent, and that finishing may wait too, so a line is always one whole JSON object.
+- Replies, the banner and `watch` lines share the port with the stream: a program should treat only lines that start with `{` as telemetry.
+- `t` is an unsigned 32-bit count of milliseconds: it wraps to 0 after about 49.7 days of uptime.
 - [CONTRIBUTING](../CONTRIBUTING.md#reporting-a-bug) asks for a few seconds of `stream 100` with a bug report.
 
 ## The `watch` output
@@ -487,10 +503,12 @@ with serial.Serial("/dev/ttyACM0", 115200, timeout=1) as port:
         try:
             msg = json.loads(line)
         except ValueError:
-            continue            # e.g. a nan in a force
+            continue            # e.g. a line cut short when the port was opened
         if "e" in msg:
             print(f'{msg["t"]:>8} ms  event {msg["e"]} i={msg["i"]} v={msg["v"]}')
             continue
+        if None in msg["F"] or None in msg["U"]:
+            continue            # a value that was not a number (sent as null)
         busiest = max(range(len(msg["U"])), key=lambda m: msg["U"][m])
         print(f'{msg["t"]:>8} ms  {STATES[msg["s"]]:<9}'
               f'  M{busiest + 1} {msg["F"][busiest]:+.2f} lb {msg["U"][busiest]}%'

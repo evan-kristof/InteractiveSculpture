@@ -5,7 +5,7 @@ Everything a sketch author calls, grouped by what you are trying to do. Every cl
 How the pieces fit together is in [ARCHITECTURE.md](ARCHITECTURE.md), the maths behind model mode in [THEORY.md](THEORY.md), and what the lights and sounds mean in [BEHAVIOUR.md](BEHAVIOUR.md).
 
 > [!NOTE]
-> The library logic is covered by 127 host unit tests, and the examples are built with avr-gcc for Uno, Nano, Mega and Leonardo. Version 3 has not yet been run on a physical sculpture, and the non-AVR boards in the CI matrix should build but are not yet confirmed to (see [BOARDS.md](BOARDS.md)).
+> The library logic is covered by 162 host test cases; the truss tests (27 cases) run a second time with the solver built as on the 2 KB boards. The examples are built locally with avr-gcc for Uno, Nano, Leonardo and Mega. Version 3 has not yet been run on a physical sculpture, and the builds for the other board families exist only as CI jobs that have not run yet (see [BOARDS.md](BOARDS.md)).
 
 ## Contents
 
@@ -18,6 +18,7 @@ How the pieces fit together is in [ARCHITECTURE.md](ARCHITECTURE.md), the maths 
 - [Reading state and driving it](#reading-state-and-driving-it)
 - [Persistence](#persistence)
 - [Memory and limits](#memory-and-limits)
+- [Pins and build options](#pins-and-build-options)
 - [Writing your own sink or adapter](#writing-your-own-sink-or-adapter)
 
 ## Two ways to use it
@@ -38,7 +39,7 @@ Either way the sculpture is one object with the same wiring and lifecycle calls:
 
 | Call | Does |
 |---|---|
-| `attachSensors(SensorArray*)` | where readings come from (usually a `LoadCellArray`) |
+| `attachSensors(SensorArray*)` | where readings come from (usually a `LoadCellArray`); `sensors()` returns it |
 | `attachPixels(PixelSink*)` | where light goes |
 | `attachAudio(AudioSink*)` | where sound goes |
 | `addMemberSensor(member)`, `addLoadSensor(loadPoint)` | model mode: where each sensor sits ([Sensors](#sensors)) |
@@ -49,7 +50,7 @@ Either way the sculpture is one object with the same wiring and lifecycle calls:
 | `update(nowMs)` | call on every pass of `loop()`; never blocks |
 | `setTickMs(tickMs)` | how often the structure is recomputed (default 10 ms); lights render on their own `LightConfig::frameMs` |
 
-`update()` polls the sensor array, copies reading *i* to structure sensor *i* (unless loads are being [injected](#injecting-loads-and-the-demo-player)), passes the array's `overloaded()` to `setAlarm()`, steps the structure and the sound engine once per tick, and renders a light frame when one is due.
+`update()` polls the sensor array, copies reading *i* to structure sensor *i* (unless loads are being [injected](#injecting-loads-and-the-demo-player)), passes the array's `overloaded()` to `setSensorAlarm()` (also while loads are injected), steps the structure and the sound engine once per tick, and renders a light frame when one is due.
 
 ### Direct mode: one cell per member
 
@@ -64,12 +65,13 @@ using namespace itruss;
 const uint8_t kMembers = 3;
 const uint8_t kPixelsPerMember = 12;
 const uint8_t kHxData[] = ITRUSS_PIN_HX_DATA;
+ITRUSS_REQUIRE_HX_PINS(kHxData, kMembers);
 
 ArduinoHal hal;
 LoadCellArray<kMembers> cells(hal, ITRUSS_PIN_HX_CLOCK, kHxData);
 Adafruit_NeoPixel strip(kMembers * kPixelsPerMember, ITRUSS_PIN_PIXELS, NEO_GRB + NEO_KHZ800);
 NeoPixelSink<Adafruit_NeoPixel> pixels(strip);
-BuzzerAudio buzzer(ITRUSS_PIN_BUZZER);
+Buzzer<ITRUSS_PIN_BUZZER> buzzer;
 DirectSculpture<kMembers> sculpture;
 
 void setup() {
@@ -97,11 +99,11 @@ void loop() {
 }
 ```
 
-The `ITRUSS_PIN_*` macros come from [BoardProfile.h](../src/itruss/boards/BoardProfile.h); [BOARDS.md](BOARDS.md) lists their values per board, and any pin numbers of your own work as well. On an Uno this sketch uses 23194 B of flash (71 %) and 979 B of static RAM.
+The `ITRUSS_PIN_*` macros come from [BoardProfile.h](../src/itruss/boards/BoardProfile.h) ([Pins and build options](#pins-and-build-options)); [BOARDS.md](BOARDS.md) lists their values per board, and any pin numbers of your own work as well. `ITRUSS_REQUIRE_HX_PINS` stops the build if the board's list has fewer data pins than the sketch has cells. On an Uno this sketch uses 24262 B of flash (74 %) and 1020 B of static RAM.
 
 ### Model mode: a few cells, every member
 
-This is [examples/TwoCellTriangle](../examples/TwoCellTriangle/TwoCellTriangle.ino) without its push button and serial console. Two cells, in the two rafters, are enough to work out the load on the apex and from it the force in all three members.
+This is [examples/TwoCellTriangle](../examples/TwoCellTriangle/TwoCellTriangle.ino) without its push button, serial console and stored settings. Two cells, in the two rafters, are enough to work out the load on the apex and from it the force in all three members.
 
 ```cpp
 #include <Adafruit_NeoPixel.h>
@@ -112,12 +114,13 @@ using namespace itruss;
 const uint8_t kCells = 2;
 const uint8_t kPixelsPerMember = 12;
 const uint8_t kHxData[] = ITRUSS_PIN_HX_DATA;
+ITRUSS_REQUIRE_HX_PINS(kHxData, kCells);
 
 ArduinoHal hal;
 LoadCellArray<kCells> cells(hal, ITRUSS_PIN_HX_CLOCK, kHxData);
 Adafruit_NeoPixel strip(3 * kPixelsPerMember, ITRUSS_PIN_PIXELS, NEO_GRB + NEO_KHZ800);
 NeoPixelSink<Adafruit_NeoPixel> pixels(strip);
-BuzzerAudio buzzer(ITRUSS_PIN_BUZZER);
+Buzzer<ITRUSS_PIN_BUZZER> buzzer;
 
 Sculpture<3, 3, 2, kCells> sculpture;  // joints, members, load points, sensors
 
@@ -156,7 +159,7 @@ void loop() {
 }
 ```
 
-The full example, with its tare button, is 29800 B of flash (92 %) and 998 B of RAM on an Uno (where its console is left out, because `ITRUSS_BOARD_BIG` is 0), and does not fit a Leonardo (156 bytes over).
+The full example, with its tare button, is 31152 B of flash (96 %) and 1024 B of RAM on an Uno, where its console and stored settings are left out because `ITRUSS_BOARD_BIG` is 0, and the solver is built without pivoting (`ITRUSS_SOLVER_PIVOTING` 0, see [Pins and build options](#pins-and-build-options)). It does not fit a Nano, whose bootloader leaves 30720 B (432 bytes short), or a Leonardo, which leaves 28672 B for sketches and on which it needs 34156 B.
 
 ## Describing a truss
 
@@ -173,11 +176,13 @@ Conventions used throughout the library:
 
 | Function | Returns | Notes |
 |---|---|---|
-| `void clear()` | | removes every joint, member and load point |
+| `void clear()` | | removes every joint, member and load point, and clears `overflowed()` |
 | `uint8_t addJoint(float x, float y)` | index, or `kNone` if storage is full | new joints are free (`kFree`) |
-| `uint8_t addMember(uint8_t a, uint8_t b, float rigidity = 1.0f)` | index, or `kNone` | `kNone` if storage is full, a joint index is invalid, `a == b`, or `rigidity` is not positive. `rigidity` is EA; only ratios matter. New members have no limit (`kNoLimit`) |
-| `uint8_t addLoad(uint8_t joint, float dx, float dy)` | index, or `kNone` | the direction is normalised for you; a zero direction is rejected |
+| `uint8_t addMember(uint8_t a, uint8_t b, float rigidity = 1.0f)` | index, or `kNone` | `kNone` if storage is full, a joint index is invalid, `a == b`, or `rigidity` is not positive. `rigidity` is EA; only ratios matter. Rigidities up to 100 : 1 apart are tested, on presets of 2 to 30 panels; further apart, the solver (with pivoting, as on most boards) starts to take large sound trusses for mechanisms: 30-panel presets from 150 : 1, presets of 20 to 30 panels at 1000 : 1 ([Telling a mechanism from a structure](ARCHITECTURE.md#telling-a-mechanism-from-a-structure)). New members have no limit (`kNoLimit`) |
+| `uint8_t addLoad(uint8_t joint, float dx, float dy)` | index, or `kNone` | `kNone` if storage is full or the joint index is invalid; the direction is normalised for you; a zero direction is rejected |
 | `uint8_t addVerticalLoad(uint8_t joint)` | as `addLoad` | `addLoad(joint, 0.0f, -1.0f)`: a positive load pushes straight down |
+| `bool overflowed() const` | | `true` once a joint, member or load point was refused because the storage was full, or a preset found the storage too small. `begin()` then returns `kConfigNoMemory` instead of solving a truss with pieces missing |
+| `void markOverflowed()` | | sets that flag; for presets of your own ([ARCHITECTURE.md](ARCHITECTURE.md#a-new-truss-preset)) |
 | `bool setFixity(uint8_t joint, uint8_t fixity)` | `false` for an invalid joint | `fixity` is a combination of the `Fixity` flags |
 | `bool pin(uint8_t joint)` | | `setFixity(joint, kPinned)` |
 | `bool roller(uint8_t joint)` | | `setFixity(joint, kFixY)`: a roller on a horizontal surface |
@@ -204,7 +209,7 @@ Read-only accessors: `jointCount()`, `memberCount()`, `loadCount()`, `maxJoints(
 | `Member` | `uint8_t a`, `uint8_t b`, `float rigidity`, `float tensionCapacity`, `float compressionCapacity` |
 | `LoadPoint` | `uint8_t joint`, `float dx`, `float dy` (unit direction of a positive load) |
 
-Set capacities after adding the members: `setCapacityAll()` and `setCapacityBySlenderness()` only touch members that already exist. A member left at `kNoLimit` never snaps.
+Set capacities after adding the members: `setCapacityAll()` and `setCapacityBySlenderness()` only touch members that already exist. A member left at `kNoLimit` never snaps. If you change capacities through `truss()` after `begin()`, call `structure().capacitiesChanged()` so that the automatic "hands off" threshold follows the weakest member ([Behavior](#behavior), `quietForce`).
 
 A hand-built truss: the triangle of `presets::equilateralTriangle(model, 0.5f)`, with only the downward load point:
 
@@ -225,14 +230,14 @@ t.setCapacityAll(20.0f, 12.0f);
 
 ### Presets
 
-`itruss::presets::` ([Presets.h](../src/itruss/core/Presets.h), [Presets.cpp](../src/itruss/core/Presets.cpp)) fill a `TrussModel` with a ready-made geometry. Each one clears the model first, puts a pin on joint 0 (the left end) and a roller on the right-hand support, and returns `false` if a parameter is out of range or the storage is too small. On `false` the model is left empty, and `begin()` then returns `kConfigEmpty`; check the return value if you change the template sizes.
+`itruss::presets::` ([Presets.h](../src/itruss/core/Presets.h), [Presets.cpp](../src/itruss/core/Presets.cpp)) fill a `TrussModel` with a ready-made geometry. Each one clears the model first, puts a pin on joint 0 (the left end) and a roller on the right-hand support, and returns `false` if a parameter is out of range or the storage is too small. On `false` the model is left empty. `begin()` then returns `kConfigNoMemory` if the storage was too small (the preset marks the model as overflowed) and `kConfigEmpty` if a parameter was out of range; check the return value if you change the template sizes.
 
 None of them sets capacities: call `setCapacityAll()` or `setCapacityBySlenderness()` afterwards.
 
 | Function | Joints | Members | Load points | Requirements |
 |---|---|---|---|---|
-| `bool triangle(TrussModel& model, float base, float height, float apexAt = 0.5f)` | 3 | 3 | 2 (1 if the storage has room for only one) | `base > 0`, `height > 0`; storage for at least 3 joints, 3 members, 1 load |
-| `bool equilateralTriangle(TrussModel& model, float side)` | 3 | 3 | 2 | `triangle(model, side, side * 0.8660254f, 0.5f)` |
+| `bool triangle(TrussModel& model, float base, float height, float apexAt = 0.5f)` | 3 | 3 | 2, or 1 (see below) | `base > 0`, `height > 0`; storage for 3 joints, 3 members and at least 1 load point |
+| `bool equilateralTriangle(TrussModel& model, float side)` | 3 | 3 | 2, or 1 | `triangle(model, side, side * 0.8660254f, 0.5f)` |
 | `bool warren(TrussModel& model, uint8_t panels, float panelLength, float height)` | 2p + 1 | 4p - 1 | p - 1 | 2 <= p <= 60 |
 | `bool pratt(TrussModel& model, uint8_t panels, float panelLength, float height, bool crossBrace = false)` | 2p | 4p - 3 (+ 2) | p - 1 | p even, 4 <= p <= 60 |
 | `bool howe(TrussModel& model, uint8_t panels, float panelLength, float height, bool crossBrace = false)` | 2p | 4p - 3 (+ 2) | p - 1 | as `pratt` |
@@ -247,7 +252,7 @@ Here p is `panels`. The numbering matters because the LED strip has to be laid i
         [2]   [1]                1 = right rafter (1-2)
          /     \                 2 = left rafter (0-2)
         0--[0]--1       loads:   0 = straight down on the apex
-       pin    roller             1 = sideways (+x) on the apex
+       pin    roller             1 = sideways (+x) on the apex, if there is room
 ```
 
 | Joint | Position | Support |
@@ -256,7 +261,7 @@ Here p is `panels`. The numbering matters because the LED strip has to be laid i
 | 1 | (`base`, 0) | roller |
 | 2 | (`base * apexAt`, `height`) | free |
 
-Load point 1 is added only if the model has room for a second load; `Sculpture<3, 3, 1, ...>` silently gets only load point 0.
+Load point 1 is added only if the model has room for two load points. With `Sculpture<3, 3, 1, ...>` the triangle gets load point 0 alone and `begin()` returns `kConfigOk`: a sculpture with one load cell, say in a rafter, that answers being pushed down (test `structure_a_triangle_with_one_load_point_and_one_cell`).
 
 #### `warren`
 
@@ -336,12 +341,12 @@ The constructors only store pin numbers; nothing touches the hardware until `beg
 
 | Function | Does |
 |---|---|
-| `void begin(uint32_t nowMs, uint8_t gain = 128)` | configures the pins. `gain` is 128 or 64 (input A) or 32 (input B) |
+| `void begin(uint32_t nowMs, uint8_t gain = 128)` | configures the pins. `gain` is 128 or 64 (input A) or 32 (input B). The first conversions are thrown away while the amplifiers settle: 2 at gain 128, 5 at gain 64 or 32 |
 | `void setCalibrationAll(float countsPerUnit)` | the same scale for every cell; each cell keeps its own zero |
 | `void setRatedCapacityAll(float rated)` | the cells' real physical rating, in force units; enables the overload alarm. 0 = unknown (the default: no alarm) |
-| `void setZeroTrackingAll(float window, uint16_t holdMs = 4000)` | while a cell stays within `window` of zero for `holdMs`, its zero creeps towards the reading. 0 = off (the default) |
+| `void setZeroTrackingAll(float window, uint16_t holdMs = 4000)` | once a cell has stayed within `window` of zero for `holdMs`, its zero follows the reading slowly: by the clock, with a time constant of 60 s, and never further than 4 × `window` from where the last tare or `setCalibration()` put it. 0 = off (the default) |
 | `void setSmoothingAll(float alpha)` | smoothing per sample, clamped to 0.02 to 1 (1 = none). Default 0.5 |
-| `void tareAll(uint8_t samples = 8)` | non-blocking zero of every cell over `samples` conversions; a cell that is not answering is not waited for |
+| `void tareAll(uint8_t samples = 8)` | non-blocking zero of every cell over `samples` conversions; a cell that is not answering is not waited for. A tare is not kept for later: a cell that faults while its tare is running, or that is out (missing, railed or frozen) when the tare is asked for, keeps the zero it had. Only a cell that has not been tared since power-up, whose zero is anybody's guess, is tared from its first conversions when it comes back |
 | `bool taring() const` | a tare started by `tareAll()` is still running |
 | `bool calibrate(uint8_t index, float knownForce, uint32_t nowMs)` | calibrates one cell against a known signed force and raises `kEventCalibrated` |
 | `void reportTo(Structure* structure)` | lets the array raise `kEventTare` and `kEventCalibrated` through the structure, so the lights flash and the buzzer beeps |
@@ -349,20 +354,22 @@ The constructors only store pin numbers; nothing touches the hardware until `beg
 | `Hx711Bank& bank()` | the raw driver (the [SelfTest](../examples/SelfTest/SelfTest.ino) example reads raw counts through it) |
 | `count()`, `poll(nowMs)`, `read(index, force)`, `overloaded()` | the `SensorArray` interface; `Sculpture::update()` calls these |
 
-The overload flag of a cell rises at 90 % of its rated capacity and clears below 80 % ([LoadCell.cpp](../src/itruss/drivers/LoadCell.cpp)).
+The overload flag of a cell rises at 90 % of its rated capacity and clears below 80 % ([LoadCell.cpp](../src/itruss/drivers/LoadCell.cpp)). It stays up while the input is beyond the range of the ADC (what a gross overload looks like) and is cleared when the cell goes missing.
 
 Per-cell settings go through `cell(i)`, a `LoadCell` ([LoadCell.h](../src/itruss/drivers/LoadCell.h)):
 
 | `LoadCell` function | Does |
 |---|---|
 | `void setCalibration(float countsPerUnit, int32_t zero)` | scale in ADC counts per force unit, and the zero in counts. Choose the sign of the scale so that tension reads positive. A scale of (almost) zero is ignored |
-| `void tare(uint8_t samples = 8)` | zero this cell only (no tare event) |
+| `void tare(uint8_t samples = 8)` | zero this cell only (no tare event), with the same rules as `tareAll()` |
 | `bool calibrate(float knownForce)` | derive the scale from the force acting now; `false` if the cell is faulted, has fewer than 3 samples, is taring, `knownForce` is zero, or it reads under 400 counts from zero. Raises no event: use `LoadCellArrayBase::calibrate()` for the flash and beep |
 | `void setRatedCapacity(float rated)`, `void setSmoothing(float alpha)`, `void setZeroTracking(float window, uint16_t holdMs = 4000)` | per-cell versions of the `...All()` calls |
 | `float force() const` | calibrated force; 0 while a tare runs |
 | `bool valid() const`, `uint8_t fault() const` | health: `LoadCell::kFaultNone`, `kFaultMissing`, `kFaultRailed`, `kFaultFrozen` |
 | `bool overloaded() const` | near the rated capacity |
 | `countsPerUnit()`, `zero()`, `ratedCapacity()`, `filteredCounts()`, `lastRaw()`, `taring()` | readback |
+| `void addSample(int32_t raw, uint32_t nowMs)`, `void markMissing()` | feed the cell yourself when it is not part of a `LoadCellArray`: a new conversion (sign-extended 24-bit), or "the ADC did not deliver within its timeout" ([ARCHITECTURE.md](ARCHITECTURE.md#a-new-sensor-front-end-sensorarray-and-hal)) |
+| `bool takeTareDone()` | `true` once after a tare completed; reading it clears it. A `LoadCellArray` reads it on every `poll()`, so use it only on a cell you feed yourself |
 
 ```cpp
 cells.begin(millis());
@@ -384,7 +391,7 @@ In model mode the structure has to know what each cell measures. Add the sensors
 | `uint8_t addMemberSensor(uint8_t member)` | `kSensorMember` | the axial force of a member (cell built into the member) |
 | `uint8_t addLoadSensor(uint8_t loadPoint)` | `kSensorLoad` | the load at a load point (push pad, hanger) |
 
-Both return the sensor index, or `kNone` once the `Sensors` template size is used up. Indices are checked by `begin()`: a sensor on a member or load point that does not exist makes it return `kConfigUnobservable`. `structure().clearSensors()` forgets them all.
+Both return the sensor index, or `kNone` once the `Sensors` template size is used up. Indices are checked by `begin()`: a sensor on a member or load point that does not exist makes it return `kConfigBadSensor`. `structure().clearSensors()` forgets them all.
 
 A load sensor reads positive when it pushes the joint along the load point's direction; with the presets' downward load points, a hanger pulling down reads positive ([PrattBridge](../examples/PrattBridge/PrattBridge.ino)).
 
@@ -398,15 +405,20 @@ A cell is declared faulty, and `read()` returns `false` for it, when:
 
 | Fault | Condition |
 |---|---|
-| `kFaultMissing` | no conversion within the HX711 timeout (600 ms by default, `bank().setTimeoutMs()`) |
+| `kFaultMissing` | no conversion within the HX711 timeout (600 ms by default, `bank().setTimeoutMs()`); the conversions of an amplifier that has lost its standing (below) do not count |
 | `kFaultRailed` | 4 conversions in a row at the end of the ADC range |
-| `kFaultFrozen` | the same conversion result repeated 12 times in a row |
+| `kFaultFrozen` | the same conversion result repeated 12 times in a row (13 identical conversions) |
 
-A faulty cell recovers by itself when it delivers good data again. Nothing ever waits for a missing amplifier.
+A faulty cell recovers by itself when it delivers good data again. Nothing blocks on a missing amplifier: `poll()` always returns at once. Amplifiers on a shared clock are read together, so the group waits for each of them, but not for long:
 
-When a reading becomes invalid the structure raises `kEventSensorLost` (index = sensor) and treats that sensor as 0; when it recovers, `kEventSensorBack`. What follows depends on the mode:
+- Until an amplifier has delivered its first conversion after `begin()` or `bank().powerUp()`, the group waits for it up to the timeout, on purpose: a chip that is still settling after power-up must not be called late. If it is still silent then, it is reported missing and the others carry on without it.
+- After that, an amplifier that is more than 250 ms late loses its standing at once, and the others carry on without it. It is reported missing when the timeout has passed since its last conversion that counted.
 
-- **Model mode.** The load estimator is rebuilt from the remaining sensors. If they can still resolve the load points, the sculpture carries on and the lost cell's member is simply inferred. If not, the structure enters `kStateFault`, raises `kEventFault`, shows no forces, and blinks amber; when enough sensors are back it raises `kEventFaultCleared` and returns to rest.
+Either way it counts again only after 3 conversions in a row, less than 250 ms apart, so an amplifier with a loose wire that answers now and then is reported missing and cannot slow its neighbours down ([Hx711Bank.h](../src/itruss/drivers/Hx711Bank.h)). After `bank().powerUp()` the first conversions are thrown away again, as after `begin()`.
+
+When a reading becomes invalid the structure raises `kEventSensorLost` (index = sensor) and treats that sensor as 0; when it recovers, `kEventSensorBack`. A reading that is not a finite number (NaN, infinity) counts as invalid. What follows depends on the mode:
+
+- **Model mode.** The load estimator is rebuilt from the remaining sensors. If they can still resolve the load points, the sculpture carries on and the lost cell's member is simply inferred. If not, the structure enters `kStateFault`, raises `kEventFault`, shows no forces, and blinks amber. When enough sensors are back it raises `kEventFaultCleared` and goes back to where the fault cut in: `kStateActive` if members are broken and the rest still stands, `kStateCollapsed` if what is left is a mechanism, otherwise `kStateRest`. During a fault `heal()` mends the members without the heal show (the fault stays on show) and `snapMember()` is refused. A fault that cuts into a heal ends it; no member is left half-welded.
 - **Direct mode.** Only the member of the lost cell is affected: its `MemberState::faulted` is set, it shows 0, and its pixels blink amber. There is no `kStateFault`.
 
 ## Behaviour tuning
@@ -420,14 +432,14 @@ When a reading becomes invalid the structure raises `kEventSensorLost` (index = 
 | `warnRatio` | `float` | 0.70 | utilization where a member starts to complain (`kMemberWarning`) |
 | `criticalRatio` | `float` | 0.90 | utilization where it looks about to go (`kMemberCritical`) |
 | `instantSnapRatio` | `float` | 1.30 | above this a member snaps without waiting for `snapDwellMs` |
-| `quietForce` | `float` | 0 | loads below this count as hands off. 0 = automatic: 4 % of the smallest member capacity, or 0.2 if no member has a limit. Read when `begin()` runs |
+| `quietForce` | `float` | 0 | loads below this count as hands off. 0 = automatic: 4 % of the smallest member capacity, or 0.2 if no member has a limit. Read when `begin()` runs; the automatic value is worked out again by `structure().capacitiesChanged()`, which `setDirectCapacity()` and the console's `limit` call for you |
 | `restTimeoutMs` | `uint32_t` | 8000 | quiet time before the structure returns to rest |
 | `snapDwellMs` | `uint16_t` | 150 | time above the limit before a snap; filters out knocks |
-| `healDelayMs` | `uint16_t` | 2500 | quiet time before a broken structure heals itself |
+| `healDelayMs` | `uint16_t` | 2500 | quiet time before a broken structure heals itself; a member that broke while nobody was touching heals this long after the break |
 | `healAnimMs` | `uint16_t` | 1500 | duration of the heal phase |
 | `smoothingMs` | `uint16_t` | 70 | time constant of the displayed force; 0 = no smoothing |
 | `directCollapseCount` | `uint8_t` | 0 | direct mode only: collapse after this many snaps; 0 = never |
-| `snapEnabled` | `bool` | `true` | `false` = colours only, nothing ever breaks |
+| `snapEnabled` | `bool` | `true` | `false` = colours only: no member snaps under load (`snapMember()` and the console's `break` still work) |
 | `autoHeal` | `bool` | `true` | `false` = stays broken until `heal()` is called |
 
 Utilization is |force| / capacity, using the tension or compression capacity according to the sign of the force; 1.0 is at the limit. A load counts as a touch once it exceeds 1.5 × the quiet force. A collapse stays on show for at least 2.5 s, and no new snap can happen for 0.6 s after a heal ends ([Structure.cpp](../src/itruss/core/Structure.cpp)). [BEHAVIOUR.md](BEHAVIOUR.md) describes the states this produces.
@@ -491,7 +503,7 @@ const Palette kMyPalette = {
 sculpture.lights().setPalette(kMyPalette);
 ```
 
-`setPalette(const Palette&)` copies the colours. A custom palette is not stored by [`Settings`](#persistence): a saved record falls back to palette 0.
+`setPalette(const Palette&)` copies the colours. [`Settings`](#persistence) does not store the colours of a custom palette: a record saved while one is in use leaves the palette alone when it is loaded, so the sketch's own `setPalette()` call stands.
 
 ### Mapping pixels to members
 
@@ -526,6 +538,8 @@ strip.show();
 sculpture.attachPixels(&pixels);
 ```
 
+On AVR boards the strip library holds interrupts off while it sends, 10 µs per byte (30 µs per RGB LED). The interrupt that counts `millis()` can be held back once; when a frame takes more than 1024 µs, `millis()` loses the rest: with the 230 LEDs of the bridge it counted 708 ms in 1000 ms in the simavr simulator. On a Mega (`ITRUSS_FIX_MILLIS`, see [Pins and build options](#pins-and-build-options)) `show()` adds the lost time back to the core's millisecond count; with that, the simulator counted 1002 ms in 1002 ms. On an Uno-class board the strips are short and nothing is done: at 10 µs a byte, less the first 1024 µs of each frame, `millis()` loses about 0.3 % with the 36 LEDs of the triangle examples and 0.9 % with 40, at 50 frames a second. On an AVR, bytes that reach the UART while a long strip is being written can be lost, because it holds only two: check the console's reply, and type the command again if it is wrong (a lost byte can turn `power 1500` into `power 150`). On the ESP32 the strip library sends with the RMT peripheral and leaves interrupts on. On most other 32-bit boards it holds them off while it sends, as on an AVR (on the RP2040 while it feeds the PIO); what that costs `millis()` and the serial port there, and on the Nano Every, where `show()` does not correct `millis()`, has not been measured ([BOARDS.md](BOARDS.md#an-led-strip-on-an-avr)).
+
 **`DiscreteLeds<Count>`** drives plain LEDs: each "pixel" is up to three LEDs on their own pins, one `LedPins {red, green, blue}` per member. Use `kNone` for a colour that is not fitted.
 
 ```cpp
@@ -538,7 +552,13 @@ explicit DiscreteLeds(const LedPins* pins, bool activeLow = false);
 | `void service()` | software dimming of pins without hardware PWM; call on every pass of `loop()` if any LED is on such a pin |
 | `static bool softwareDimmed(uint8_t pin)` | `true` if that pin is dimmed in software |
 
-PWM pins are dimmed with `analogWrite()`. Software dimming is flicker-free at medium and high brightness and shimmers at very low brightness. `DiscreteLedSink` is the same class with caller-provided working memory (6 bytes per member).
+PWM pins are dimmed with `analogWrite()`. Software dimming is weighted by time: `service()` keeps account, with `micros()`, of how long each pin has been on against how long it should have been, and the pin is on while light is owed. The average is right whatever the timing of `loop()`, but a pin is switched only when `service()` runs, so at very low brightness a long pass of `loop()` (an LCD update, a long LED strip, a serial command) can show as a shimmer. Prefer PWM pins.
+
+`DiscreteLedSink` is the same class with caller-provided working memory, one `LedState` (16 bytes) per member:
+
+```cpp
+DiscreteLedSink(const LedPins* pins, LedState* state, uint8_t count, bool activeLow = false);
+```
 
 ```cpp
 const LedPins kLeds[3] = {{30, 31, 32}, {33, 34, 35}, {36, 37, 38}};
@@ -554,14 +574,28 @@ leds.service();
 
 ### Audio sinks
 
-**`BuzzerAudio`** ([ArduinoHal.h](../src/itruss/arduino/ArduinoHal.h)) plays every sound as a short tone sequence on one pin through `tone()`: a piezo buzzer, or a small speaker behind a transistor.
+**`Buzzer<Pin>`** ([ArduinoHal.h](../src/itruss/arduino/ArduinoHal.h)) plays every sound as a short tone sequence on one pin, fixed when the sketch is compiled: a piezo buzzer, or a small speaker behind a transistor. Every example with a buzzer uses it.
 
 ```cpp
-BuzzerAudio buzzer(ITRUSS_PIN_BUZZER);
+Buzzer<ITRUSS_PIN_BUZZER> buzzer;
 sculpture.attachAudio(&buzzer);
 ```
 
-It is a `ToneSequencer` ([ToneSequencer.h](../src/itruss/drivers/ToneSequencer.h)) bound to a `TonePin`; it also offers `busy()` and `current()`. For a tone source other than `tone()`, construct `ToneSequencer(ToneOutput& output)` yourself.
+| Board | Pin | Tone made by |
+|---|---|---|
+| ATmega328P / 168 (Uno, Nano, Pro Mini), ATmega32U4 (Leonardo, Micro) | 9 | Timer 1 in hardware |
+| ATmega2560 / 1280 (Mega) | 11 | Timer 1 in hardware |
+| any other pin or board, or with `ITRUSS_BUZZER_USE_TONE` defined | any | `tone()` |
+
+On Timer 1's output pin the timer makes the square wave by itself (fast PWM mode 15, toggle on compare, prescaler 8). No interrupt routine is involved, so the tone stays clean while the LED strip is written, and the sketch is smaller than with `tone()`: by 1060 bytes on an Uno for Minimal and ClassicTriangle alike, and on a Mega by 1548 bytes for Minimal and 1550 for ClassicTriangle. The timer is borrowed for each tone and put back as it was in the rests between notes and when the sound ends. While a tone sounds, `analogWrite()` stops on the other pin that takes its PWM from Timer 1: pin 10 on the boards of the first row (Uno, Nano, Leonardo and the rest), pin 12 on a Mega. Timer 1's third output, on pin 13 of a Mega (pin 11 of a Leonardo or Micro), stops as well, but the AVR core drives `analogWrite()` on that pin from Timer 0, which carries on. The Servo library takes Timer 1 on the boards of the first row, so it cannot be used alongside there; on a Mega it uses Timer 5 for its first 12 servos and Timer 1 only from the 13th. To use `tone()` instead, `#define ITRUSS_BUZZER_USE_TONE` before including the library; `tone()` runs on Timer 2, or Timer 3 on the ATmega32U4. On these AVR boards the board profiles put `ITRUSS_PIN_BUZZER` on Timer 1's pin (9; 11 on a Mega).
+
+**`BuzzerAudio`** is the same with the pin chosen at run time, always through `tone()`:
+
+```cpp
+BuzzerAudio buzzer(pin);
+```
+
+Both are a `ToneSequencer` ([ToneSequencer.h](../src/itruss/drivers/ToneSequencer.h)), bound to a `FixedTonePin<Pin>` or a `TonePin`; they also offer `busy()` and `current()`. For any other tone source, implement [`ToneOutput`](#writing-your-own-sink-or-adapter) and construct `ToneSequencer(ToneOutput& output)` yourself.
 
 **`DfPlayer`** ([DfPlayer.h](../src/itruss/drivers/DfPlayer.h)) plays the sample pack from a DFPlayer Mini module over a serial line. It needs only the board's TX pin. Copy `extras/sounds/sdcard/mp3` to the card ([SOUND.md](SOUND.md)).
 
@@ -569,17 +603,34 @@ It is a `ToneSequencer` ([ToneSequencer.h](../src/itruss/drivers/ToneSequencer.h
 |---|---|
 | `explicit DfPlayer(ByteSink& port)` | `port` is usually a `StreamPort` around `Serial1` or a `SoftwareSerial` |
 | `void begin(uint8_t volume, uint32_t nowMs)` | volume 0 to 30; the module is given 1.5 s to index the card before the first command |
-| `void setVolume(uint8_t volume)` | values above 30 are clamped |
+| `void setVolume(uint8_t volume)` | values above 30 are clamped; sent ahead of anything waiting to be played |
+| `void play(uint8_t sound, uint8_t intensity, uint8_t place)`, `void update(uint32_t nowMs)` | the `AudioSink` interface; the sculpture calls them |
 | `uint16_t creakGapMs` | minimum time between two creak samples (default 1100) |
+| `static void buildFrame(uint8_t command, uint16_t parameter, uint8_t* out10)` | one 10-byte command frame (used by the unit tests) |
 
 ```cpp
 StreamPort dfPort(Serial1);
 DfPlayer audio(dfPort);
 // setup():
-Serial1.begin(9600);
+Serial1.begin(9600);  // ESP32 family: Serial1.begin(9600, SERIAL_8N1, ITRUSS_PIN_DF_RX, ITRUSS_PIN_DF_TX)
 audio.begin(24, millis());
 sculpture.attachAudio(&audio);
 ```
+
+On the ESP32 family pass the pins: `Serial1`'s own defaults are the flash pins (core 2.x) or pins the board profile already uses (core 3.x). [PrattBridge](../examples/PrattBridge/PrattBridge.ino) shows both forms.
+
+The module plays one file at a time. The two set-up commands (play from the card, volume) are never lost, whatever is asked for while the module starts; after them there is one slot for the next sound. Commands go out at least 60 ms apart.
+
+| Priority | Sounds |
+|---|---|
+| 5 | alarm |
+| 4 | collapse |
+| 3 | snap, buckle, fault |
+| 2 | boot, heal |
+| 1 | touch, warning, tare |
+| 0 | creak |
+
+A sound replaces one of the same or lower priority at once and is dropped while a higher one plays. The sound that is playing is not started again (so the alarm plays to its end). A creak plays only when nothing else does, and at most every `creakGapMs`. How long a sound keeps the player busy is counted from when its command was actually sent.
 
 The DFPlayer protocol is covered by unit tests but has not been run against a physical module ([BRINGUP.md](BRINGUP.md)).
 
@@ -608,9 +659,9 @@ statusDisplay.update(sculpture.structure(), millis());
 
 ### Serial console
 
-`Console` ([Console.h](../src/itruss/app/Console.h)) is the command line for calibrating and tuning without re-flashing, and the source of the JSON telemetry stream. It needs about 9 KB of flash, so ClassicTriangle and TwoCellTriangle build it in only where `ITRUSS_BOARD_BIG` is 1; the Calibration example always includes it. The commands are listed in [SERIAL_CONSOLE.md](SERIAL_CONSOLE.md).
+`Console` ([Console.h](../src/itruss/app/Console.h)) is the command line for calibrating and tuning without re-flashing, and the source of the JSON telemetry stream. With the serial driver it brings in, it needs 12 to 13 KB of flash (on a Mega, ClassicTriangle is 39194 B with it and 26598 B without; TwoCellTriangle, whose stored settings go with the console, 46028 B and 32638 B), so ClassicTriangle and TwoCellTriangle build it in only where `ITRUSS_BOARD_BIG` is 1; the Calibration example always includes it. The commands are listed in [SERIAL_CONSOLE.md](SERIAL_CONSOLE.md).
 
-Fill a `ConsoleTargets` with whatever the console may talk to. Its constructor sets every pointer to `nullptr`; only `structure` is required, the others can stay `nullptr`:
+Fill a `ConsoleTargets` with whatever the console may talk to. Its constructor sets every pointer to `nullptr`, and any of them may stay so: a command whose object is missing changes nothing. `tare`, `cal` and `scale` then answer "no load cells attached", `demo` "no demo player", and `save`, `load` and `wipe` "this sketch keeps no settings". The Calibration example sets only `cells` and `settings`.
 
 | Field | Type |
 |---|---|
@@ -624,11 +675,14 @@ Fill a `ConsoleTargets` with whatever the console may talk to. Its constructor s
 | Member | Does |
 |---|---|
 | `Console(TextPort& port, const ConsoleTargets& targets)` | `port` is usually `StreamPort serialPort(Serial)` |
-| `void begin()` | prints the banner (version, member and sensor count, and the `begin()` result in words) and registers as an event listener. Call after `sculpture.begin()` |
-| `void update(uint32_t nowMs)` | reads pending input, runs completed lines, emits telemetry; never blocks |
-| `void setStreamMs(uint16_t periodMs)` | telemetry period; 0 = off (the default) |
-| `void setWatch(bool on)` | print the load-cell readings a few times a second |
+| `void begin()` | prints the banner (version, member and sensor count, and the `begin()` result in words) and registers as an event listener. Call after `sculpture.begin()`. Without a `structure` target the banner has only the version, and nothing is registered |
+| `void update(uint32_t nowMs)` | reads up to 32 bytes of input, runs completed lines, sends telemetry; the telemetry never waits for the port (below) |
+| `void setStreamMs(uint16_t periodMs)`, `uint16_t streamMs() const` | telemetry period; 0 = off (the default). A period below 20 ms is raised to 20 ms. Needs a `structure` target |
+| `void setWatch(bool on)` | print the load-cell readings a few times a second (every 400 ms). Needs a `cells` target |
 | `void execute(const char* line, uint32_t nowMs)` | run one command line as if typed |
+| `void onEvent(const Event& event, uint32_t nowMs)` | the `EventListener` part: while the stream is on, every event goes out as a line of its own |
+
+Telemetry never waits for the serial port. A line goes out a piece at a time while the port's send buffer has room, which the console learns from [`TextPort::writeRoom()`](#writing-your-own-sink-or-adapter); `StreamPort` asks `Stream::availableForWrite()`. A stream that cannot tell, such as `SoftwareSerial`, gets each line in one go. A new line starts only when the last one has gone, so the real rate is limited by the port: a line of the 23-member bridge is about 300 bytes, about 26 ms at 115200 baud. Every piece of a line, its opening included, is at most 18 bytes, and a piece is started only when the port has room for 20. Replies to commands, event lines and `watch` lines are written at once and may wait for the port. One that comes while a telemetry line is half sent first finishes that line, which may wait too, so each telemetry line stays one whole JSON object. Time stamps (`"t"`) are unsigned milliseconds and wrap after 49.7 days; a value that is not a finite number is sent as `null`. The line formats are in [SERIAL_CONSOLE.md](SERIAL_CONSOLE.md#the-telemetry-stream).
 
 ```cpp
 StreamPort serialPort(Serial);
@@ -656,7 +710,7 @@ void loop() {
 }
 ```
 
-Member and cell numbers on the console are 1-based (M1 is member 0).
+Member and cell numbers on the console are 1-based (M1 is member 0), and numbers that count something must be whole: `break 1.5` is rejected.
 
 ### Push button
 
@@ -688,9 +742,9 @@ The structure tells listeners what happens. The light and sound engines are list
 | `kEventFaultCleared` | model mode: they can again | 0 | 0 |
 | `kEventSensorLost` | a sensor stopped delivering valid data | sensor | 0 |
 | `kEventSensorBack` | it recovered | sensor | 0 |
-| `kEventAlarm` | a load cell is near its real, physical rating | 0 | 0 |
+| `kEventAlarm` | the hardware-protection alarm went on: a load cell is near its real, physical rating, or the sketch called `setAlarm(true)` | 0 | 0 |
 | `kEventAlarmCleared` | the alarm is over | 0 | 0 |
-| `kEventTare` | a `tareAll()` finished (needs `cells.reportTo()`) | 0 | 0 |
+| `kEventTare` | a `tareAll()` finished, or a cell that was out at power-up got its first tare when it turned up (needs `cells.reportTo()`) | 0, or that cell | 0 |
 | `kEventCalibrated` | `cells.calibrate()` succeeded (needs `cells.reportTo()`) | cell | 0 |
 
 An `Event` has three `uint8_t` fields: `type` (an `EventType`), `index` and `value`, as above. Member and sensor indices are 0-based.
@@ -706,7 +760,7 @@ class EventListener {
 
 Register with `sculpture.structure().addListener(&listener)`. It returns `true` if the listener was added or is already registered, `false` when the table is full. There are 4 slots: a `Sculpture` takes 2 (its light and sound engines) and `Console::begin()` takes 1, so a sketch with the console has one left.
 
-`onEvent()` runs inside `sculpture.update()`; a tare event comes from inside `cells.poll()` (which `sculpture.update()` calls) and a calibration event from inside `cells.calibrate()`. Keep it short and never block in it. `structure().raise(type, index, value, nowMs)` sends an event of your own to every listener.
+`onEvent()` runs inside the call that caused the event. That is usually `sculpture.update()`, but `snapMember()` and `heal()` raise theirs at once, a tare event comes from inside `cells.poll()` (which `sculpture.update()` calls) and a calibration event from inside `cells.calibrate()`. Keep it short and never block in it. `structure().raise(type, index, value, nowMs)` sends an event of your own to every listener.
 
 A listener that raises a pin for 250 ms on every snap, for a relay, a solenoid driver or another board:
 
@@ -776,7 +830,7 @@ SnapOutput snapOutput(8);
 | `float capacity(uint8_t member, bool tension) const` | a member's limit; `kNoLimit` if it has none |
 | `float sensorValue(uint8_t i) const`, `bool sensorValid(uint8_t i) const` | the latest reading of a sensor, and whether it is valid |
 | `const SensorDef& sensor(uint8_t i) const` | `kind` (`kSensorMember` / `kSensorLoad`) and `index` of a sensor |
-| `bool alarm() const` | the hardware-protection alarm is on |
+| `bool alarm() const` | the hardware-protection alarm is on: `setAlarm()` or `setSensorAlarm()` was set at the last update |
 | `bool directMode() const`, `ConfigError error() const` | mode, and the last `begin()` result |
 | `const TrussSolver& solver() const` | the solver; `solver().influence(member, load)` is the force in a member per unit load at a load point |
 | `bool displacements(float* outXY) const` | joint displacements (x0, y0, x1, ...) under the current loads; model mode with `Displacements = true` only |
@@ -816,11 +870,14 @@ if (tie.phase == kMemberCritical && tie.force > 0.0f) {
 
 | Function | Does |
 |---|---|
-| `void heal(uint32_t nowMs)` | mend everything now (if anything is broken or the structure has collapsed) |
-| `bool snapMember(uint8_t member, uint8_t failure, uint32_t nowMs)` | break a member on purpose; `failure` is `kFailBuckle`, anything else counts as a rupture. `false` before `begin()`, for an invalid or already snapped member, or while collapsed or healing |
-| `void setAlarm(bool active)` | switch the hardware-protection alarm |
+| `void heal(uint32_t nowMs)` | mend everything now (if anything is broken or the structure has collapsed). During a sensor fault the members are mended without the heal show, and the structure stays in `kStateFault` until the sensors are back |
+| `bool snapMember(uint8_t member, uint8_t failure, uint32_t nowMs)` | break a member on purpose; `failure` is `kFailBuckle`, anything else counts as a rupture. `false` before `begin()`, for an invalid or already snapped member, or while collapsed, healing or in a sensor fault |
+| `void setAlarm(bool active)` | the sketch's own input to the hardware-protection alarm: a limit switch, a tilt sensor, a supervisor's button |
+| `void setSensorAlarm(bool active)` | the sensor layer's input: `Sculpture::update()` sets it from the array's `overloaded()` on every pass, also while loads are injected |
+| `void setSensor(uint8_t sensor, float force, bool valid = true)` | the latest reading of a sensor; `Sculpture::update()` calls it for you. `valid = false`, or a value that is not a finite number, marks the sensor as faulted; a change of validity raises `kEventSensorLost` or `kEventSensorBack` at once |
+| `void capacitiesChanged()` | call after changing capacities through `truss()` after `begin()`: works out the automatic quiet force again. `setDirectCapacity()` does it itself |
 
-With a sensor array attached, `Sculpture::update()` sets the alarm from the array's `overloaded()` on every pass, which overrides your own `setAlarm()` calls; call it yourself only without attached sensors or while injecting loads.
+The alarm is on while either input is set, and `alarm()`, `kEventAlarm` and `kEventAlarmCleared` follow at the next update; the two inputs do not overwrite each other. A member broken with `snapMember()` (or the console's `break`) on a sculpture that nobody is touching wakes it: the structure goes to `kStateActive` without a touch event and, with `autoHeal`, heals `healDelayMs` after the break.
 
 ### Injecting loads and the demo player
 
@@ -833,7 +890,7 @@ For demos, the simulator and tests the sensors can be overridden:
 | `void clearInjection()` | both | back to the sensors |
 | `bool injected() const` | both | injection is active |
 
-The injected values stay until replaced or cleared. While injecting, `Sculpture::update()` still services the sensors but does not use them.
+The injected values stay until replaced or cleared; a value that is not a finite number is taken as zero. While injecting, `Sculpture::update()` still services the sensors but does not pass their readings on, so a sensor fault during a demo shows when the demo ends. The overload alarm is the exception: it follows the cells all the time, so a visitor who overloads the sculpture during a demo still sets it off.
 
 ```cpp
 float loads[2] = {15.0f, 0.0f};                 // 15 lb straight down on the apex
@@ -876,17 +933,50 @@ void loop() {
 
 `Settings` ([Settings.h](../src/itruss/app/Settings.h)) keeps calibration and preferences across power cycles in a record with a version byte and a CRC-16, so a blank, foreign or half-written EEPROM is ignored rather than loaded. Bytes are only rewritten when they change.
 
-Stored: each load cell's scale and zero, the palette id, `brightness`, `maxMilliamps`, `snapEnabled`, the sound `enabled` switch, `flow`, `attract` and `creakDensity`. Not stored: member capacities, the truss, the rest of `Behavior`, a custom palette.
+A record is made of parts, and it remembers which of them it holds. Each part belongs to one of the targets below:
+
+| Part | Target | Stored |
+|---|---|---|
+| calibration | `cells` | each load cell's scale and zero |
+| lights | `lights` | the palette id, `brightness`, `maxMilliamps`, `flow`, `attract` |
+| sound | `sound` | the `enabled` switch, `creakDensity` |
+| behaviour | `structure` | `snapEnabled` |
+
+Not stored: member capacities, the truss, the rest of `Behavior`, the colours of a custom palette (a record saved while one is in use leaves the palette alone when it is loaded).
+
+A sketch writes only the parts it has a target for; the other parts of the stored record are kept as they are, and a sketch without load cells keeps the stored calibration. So the Calibration example, which has only load cells, saves the calibration without touching the palette or LED budget that the sculpture's own sketch saved. A sketch that has load cells writes their current scale and zero with every save. Loading applies only the parts that the record holds and the sketch has a target for, and `load()` says whether there was any: the Calibration example, which passes only its cells, prints "Stored calibration loaded." only when calibration was loaded.
 
 | Member | Does |
 |---|---|
 | `explicit Settings(Storage& storage, uint16_t baseAddress = 0)` | the record occupies `size(cellCount)` bytes from `baseAddress` |
-| `bool load(const SettingsTargets& targets)` | applies a stored record; `false` if there is none, it fails its checks, or it was saved for a different number of cells |
-| `void save(const SettingsTargets& targets)` | writes the record |
-| `void erase()` | invalidates the stored record |
+| `bool load(const SettingsTargets& targets)` | applies every part the record holds for which `targets` has an object, and returns `true` only if it applied something. Applies nothing and returns `false` if there is no record, if it fails its checks, or if it holds calibration for a different number of cells than `targets.cells` has. It also returns `false` when the record holds none of the parts `targets` asks for: a record of lights, sound and behaviour, loaded by a sketch that passes only `cells` |
+| `bool save(const SettingsTargets& targets)` | writes the parts for which `targets` has an object, commits, then reads the record back: `true` if the medium accepted the commit and the record is intact. `false` if `Storage::commit()` reports a failure, on a board without EEPROM (SAMD: Zero, MKR, Nano 33 IoT; mbed: Nano 33 BLE, the Arduino-mbed Pico core), on failing memory, or if `targets.cells` has more than `kMaxCells` cells (then nothing is written) |
+| `bool erase()` | invalidates the stored record: `true` if the medium took the change and no valid record is left, `false` on a board without EEPROM or if `Storage::commit()` reports a failure |
 | `static uint16_t size(uint8_t cellCount)` | 12 + 8 × `cellCount` + 2 bytes |
+| `kHeaderSize`, `kVersion`, `kMaxCells` | 12, 2 and 30. `size(30)` is 254 bytes, inside the 256 that `BoardStorage` reserves by default. A record that claims more than 30 cells counts as damaged |
 
-`SettingsTargets` names what is saved and restored; any pointer may be `nullptr`, and unlike `ConsoleTargets` it has no constructor, so set all four:
+The record, byte by byte ([Settings.cpp](../src/itruss/app/Settings.cpp)). Multi-byte values are stored the way the board holds them in memory; a record is only ever read back by the board that wrote it.
+
+| Bytes | Content |
+|---|---|
+| 0, 1 | magic `iT` |
+| 2 | version (2) |
+| 3 | number of load cells; 0 = no calibration stored |
+| 4 | parts held: bit 0 lights, bit 1 sound, bit 2 behaviour |
+| 5 | palette id; 0xFF = a custom palette was in use, leave the palette alone |
+| 6 | brightness |
+| 7, 8 | LED current budget in mA, low byte first |
+| 9 | flags: bit 0 snap, bit 1 sound, bit 2 flow, bit 3 attract |
+| 10 | creak density |
+| 11 | reserved (0) |
+| 12 on | 8 bytes per cell: `float` counts per unit, `int32_t` zero |
+| last 2 | CRC-16/CCITT of everything before, low byte first |
+
+A record written by the first development build of version 3 (record version 1) is ignored: calibrate again.
+
+There is one copy of the record. A reset or power cut during the fraction of a second that a save takes can leave it damaged; `load()` then returns `false` and the sketch starts with its built-in defaults. Note the numbers that `status` prints after calibrating, so that you can put them back.
+
+`SettingsTargets` names what is saved and restored; any pointer may be `nullptr` (that part is then neither written nor applied), and unlike `ConsoleTargets` it has no constructor, so set all four:
 
 | Field | Type |
 |---|---|
@@ -895,7 +985,16 @@ Stored: each load cell's scale and zero, the palette id, `brightness`, `maxMilli
 | `sound` | `SoundEngine*` |
 | `cells` | `LoadCellArrayBase*` |
 
-`BoardStorage` ([Peripherals.h](../src/itruss/arduino/Peripherals.h)) is the `Storage` for the board's EEPROM, or its flash emulation on ESP32, ESP8266 and RP2040. Call `begin(uint16_t size = 256)` in `setup()`; it reserves the emulated area where there is one. On cores without an EEPROM library (SAMD, mbed) it is a placeholder that keeps nothing, and `BoardStorage::persistent()` returns `false`. Define `ITRUSS_HAS_EEPROM` before the include to override the detection.
+`BoardStorage` ([Peripherals.h](../src/itruss/arduino/Peripherals.h)) is the `Storage` for the board's EEPROM, or its flash emulation on ESP32, ESP8266, RP2040 and STM32. Call `begin(uint16_t size = 256)` in `setup()`. On ESP32, ESP8266 and RP2040 it reserves that many bytes of emulated EEPROM, which must hold `Settings::size()` bytes from the base address; the default holds a record of `kMaxCells` cells from address 0. On STM32 the size is not used. On those four cores the bytes are collected in RAM and written to flash in one go by `commit()`, which `save()` calls at the end. What `commit()` does, and so what the read-back that follows it can see:
+
+| Core | `commit()` |
+|---|---|
+| ESP32, ESP8266, RP2040 (Earle Philhower core) | returns the result of `EEPROM.commit()`. These cores keep the bytes in RAM, where they would read back intact even if the flash refused them: only `commit()` can tell |
+| STM32 | writes the buffer with the core's buffered EEPROM calls (one sector erase per save, not one per byte), then fills the buffer again from flash, so the read-back reads the flash; returns `true` |
+| AVR, megaAVR, Renesas, Teensy | returns `true`: writes go straight to the EEPROM, and the read-back reads it |
+| SAMD, mbed (no EEPROM library) | returns `false`. `BoardStorage` is a placeholder that keeps nothing, and `BoardStorage::persistent()` returns `false` |
+
+On every board, then, `save()` returns `false` when the medium says it did not keep the bytes or when they do not read back. Define `ITRUSS_HAS_EEPROM` before the include to override the detection.
 
 ```cpp
 BoardStorage storage;
@@ -919,7 +1018,7 @@ void setup() {
 }
 ```
 
-`settings.save(settingsTargets())` stores the current values; the console's `save` command does the same when its `settings` target is set ([SERIAL_CONSOLE.md](SERIAL_CONSOLE.md), [CALIBRATION.md](CALIBRATION.md)).
+`settings.save(settingsTargets())` stores the current values and returns whether the medium took them and they read back intact. The console's `save` command does the same when its `settings` target is set, and answers "saved" or "NOT saved: no working storage on this board"; `load` answers "loaded" if it applied anything, otherwise "nothing valid stored" ([SERIAL_CONSOLE.md](SERIAL_CONSOLE.md), [CALIBRATION.md](CALIBRATION.md)).
 
 ## Memory and limits
 
@@ -936,30 +1035,31 @@ There is no heap. The template arguments of `Sculpture<Joints, Members, Loads, S
 
 Pick the smallest numbers that hold your truss. Leave `Displacements` at `false`: only the simulator draws displacements, and a sculpture has no use for them. `DirectSculpture<Members>` needs no solver storage worth mentioning, and a sketch that only calls `beginDirect()` lets the linker drop the solver entirely.
 
-Measured with avr-gcc ([BOARDS.md](BOARDS.md) has the full tables):
+Measured with avr-gcc 7.3.0 and the AVR core's own flags (`-Os -flto`, as the Arduino IDE builds); the IDE's own toolchain may differ by a few hundred bytes. [BOARDS.md](BOARDS.md) has the full tables.
 
 | Sketch | Board | Flash | Static RAM |
 |---|---|---|---|
-| Minimal (direct, 3 members) | Uno | 23194 B (71 %) | 979 B |
-| ClassicTriangle (direct, 3 members) | Uno | 24654 B (76 %) | 1010 B |
-| TwoCellTriangle (`Sculpture<3, 3, 2, 2>`) | Uno | 29800 B (92 %) | 998 B |
-| SimulatedDemo (`Sculpture<12, 23, 5, 5>`) | Mega 2560 | 30008 B | 3444 B |
-| PrattBridge (`Sculpture<12, 23, 5, 5>`) | Mega 2560 | 46052 B (18 %) | 4210 of 8192 B |
+| Minimal (direct, 3 members) | Uno | 24262 B (75 %) | 1020 B |
+| ClassicTriangle (direct, 3 members) | Uno | 25628 B (79 %) | 1051 B |
+| TwoCellTriangle (`Sculpture<3, 3, 2, 2>`) | Uno | 31152 B (96 %) | 1024 B |
+| SimulatedDemo (`Sculpture<12, 23, 5, 5>`) | Mega 2560 | 30946 B (12 %) | 3425 B |
+| PrattBridge (`Sculpture<12, 23, 5, 5>`) | Mega 2560 | 48524 B (19 %) | 4276 of 8192 B |
 
-The 23-member bridge needs more than the 2 KB of RAM of an Uno; `ITRUSS_BOARD_BIG` is 1 on boards that have it.
+The flash available to a sketch is 32256 B on an Uno, 30720 B on a Nano (what its bootloader leaves), 28672 B on a Leonardo or Micro and 253952 B on a Mega 2560. TwoCellTriangle therefore fits an Uno but not a Nano or a Leonardo. The 23-member bridge needs more than the 2 KB of RAM of an Uno; `ITRUSS_BOARD_BIG` is 1 on boards that have it.
 
 ### What `begin()` returns
 
-`begin()` and `beginDirect()` return a `ConfigError`; `structure().error()` returns the last one. Until a `begin()` succeeds, `Structure::update()` does nothing, so no forces are shown and no events are raised. `Console::begin()` prints the result in words.
+`begin()` and `beginDirect()` return a `ConfigError`; `structure().error()` returns the last one. Until a `begin()` succeeds, `Structure::update()` does nothing, so no forces are shown and the state never changes. Events from outside the state machine still come: `setSensor()` raises `kEventSensorLost` and `kEventSensorBack` when a sensor changes validity, and the load cells raise `kEventTare` and `kEventCalibrated` through `raise()`. `Console::begin()` prints the result in words.
 
-| `ConfigError` | Meaning | Fix |
-|---|---|---|
-| `kConfigOk` | ready | |
-| `kConfigNotStarted` | `begin()` has not been called | |
-| `kConfigEmpty` | no members (also the result of a preset that returned `false`) | describe the truss before `begin()`; check the preset's arguments and the template sizes |
-| `kConfigUnstable` | the truss is a mechanism: fewer than 3 restraints, or not enough members to hold it still | check supports and bracing; `truss().indeterminacy()` must not be negative |
-| `kConfigUnobservable` | the sensors cannot resolve the load points, or a sensor refers to a member or load point that does not exist | add or move sensors; check the indices passed to `addMemberSensor()` / `addLoadSensor()` |
-| `kConfigNoMemory` | storage too small for this truss (solver or estimator), or in direct mode more members than the `Members` or `Sensors` size | raise the `Sculpture<>` sizes |
+| `ConfigError` | Meaning | Console prints | Fix |
+|---|---|---|---|
+| `kConfigOk` | ready | ok | |
+| `kConfigNotStarted` | `begin()` has not been called | begin() has not been called | |
+| `kConfigEmpty` | nothing to solve: no members (also after a preset that rejected its arguments), or no joint is free to move | nothing to solve: no members, or no free joint | describe the truss before `begin()`; check the preset's arguments and the supports |
+| `kConfigUnstable` | the truss is a mechanism: fewer than 3 restraints, or members too few or in the wrong places to hold it still. Also a large sound truss that 32-bit floats take for one because its member rigidities are far apart: over the cases of the solver tests, intact 30-panel presets from 300 : 1, and 24-panel ones at 1000 : 1 | truss is a mechanism: check supports and bracing | check supports and bracing; `truss().indeterminacy()` must not be negative; keep the rigidities given to `addMember()` within 100 : 1 |
+| `kConfigUnobservable` | the sensors cannot resolve the load points | sensors cannot resolve the load points | add or move sensors |
+| `kConfigNoMemory` | storage too small for this truss: a joint, member or load point did not fit (`truss().overflowed()`, also after a preset that found the storage too small), the solver or estimator has too little workspace, the truss has more than 120 joints, or in direct mode there are more members than the `Members` or `Sensors` size | Sculpture<> sizes too small for this truss | raise the `Sculpture<>` sizes |
+| `kConfigBadSensor` | a sensor names a member or load point that does not exist | a sensor names a member or load point that does not exist | check the indices passed to `addMemberSensor()` / `addLoadSensor()` |
 
 ```cpp
 const ConfigError error = sculpture.begin(millis());
@@ -979,10 +1079,53 @@ if (error != kConfigOk) {
 | Event listeners | 4 per structure (2 taken by `Sculpture`, 1 by `Console`) | [Structure.h](../src/itruss/core/Structure.h) |
 | LCD columns | 20 (`StatusDisplay::kMaxColumns`) | [StatusDisplay.h](../src/itruss/app/StatusDisplay.h) |
 | Console line | 39 characters | [Console.h](../src/itruss/app/Console.h) |
-| Default board pins for HX711 data | 6 entries in `ITRUSS_PIN_HX_DATA` (3 usable on ESP8266, `ITRUSS_DEFAULT_HX_MAX`) | [BoardProfile.h](../src/itruss/boards/BoardProfile.h) |
+| Telemetry period | 20 ms at the shortest, and no shorter than the port needs to send a line | [Console.h](../src/itruss/app/Console.h) |
+| Load cells in a settings record | 30 (`Settings::kMaxCells`) | [Settings.h](../src/itruss/app/Settings.h) |
+| Default board pins for HX711 data | 6 entries in `ITRUSS_PIN_HX_DATA` on most boards, 5 on the ESP32-C3, 3 on the ESP8266 (`ITRUSS_DEFAULT_HX_MAX`) | [BoardProfile.h](../src/itruss/boards/BoardProfile.h) |
 | Force without a limit | `kNoLimit` (1.0e30) | [Platform.h](../src/itruss/core/Platform.h) |
 
 The version is available as `ITRUSS_VERSION_STRING` (`"3.0.0"`) and `ITRUSS_VERSION_MAJOR`, `ITRUSS_VERSION_MINOR`, `ITRUSS_VERSION_PATCH`.
+
+## Pins and build options
+
+### The board profile
+
+[BoardProfile.h](../src/itruss/boards/BoardProfile.h) gives each board family its default wiring. Each family sets `ITRUSS_DEFAULT_*` values, and the names a sketch reads are derived from them at the end of the file. Define any of these names before `#include <InteractiveTruss.h>` and your value is used instead. Nothing in the library reads them; the examples do. [BOARDS.md](BOARDS.md) lists the values per board.
+
+| Macro | Meaning |
+|---|---|
+| `ITRUSS_PIN_PIXELS` | data pin of the LED strip |
+| `ITRUSS_PIN_BUZZER` | buzzer; on the classic AVR boards Timer 1's output pin (9; 11 on a Mega), see [`Buzzer<Pin>`](#audio-sinks) |
+| `ITRUSS_PIN_BUTTON` | push button |
+| `ITRUSS_PIN_HX_CLOCK` | the HX711 clock pin all amplifiers share |
+| `ITRUSS_PIN_HX_DATA` | the pins that can take an amplifier's data line, as an initialiser list: `const uint8_t kHxData[] = ITRUSS_PIN_HX_DATA;` |
+| `ITRUSS_PIN_DF_TX`, `ITRUSS_PIN_DF_RX` | ESP32 family only: the pins to open `Serial1` on for a DFPlayer (ESP32 4 and 35, ESP32-S3 13 and 12, ESP32-C3 2 and 8). The driver only sends |
+| `ITRUSS_BOARD_BIG` | 1 on boards with room for the serial console and the 23-member bridge; 0 on the 32 KB AVR boards (Uno, Nano, Leonardo, Micro) |
+| `ITRUSS_LOGIC_3V3` | 1 if the board's logic runs at 3.3 V; for your own use |
+| `ITRUSS_BOARD_NAME` | the family's name as a string, such as `"Mega 2560"`; SelfTest prints it. Not meant to be overridden |
+
+```cpp
+#define ITRUSS_PIN_PIXELS 5
+#define ITRUSS_PIN_HX_DATA {8, 10, 11}
+#define ITRUSS_BOARD_BIG 0
+#include <InteractiveTruss.h>
+```
+
+`ITRUSS_REQUIRE_HX_PINS(pins, cells)` goes after the pin list in a sketch. It is a `static_assert` that stops the build with a readable message when the array `pins` has fewer entries than `cells`, for example five cells on an ESP8266, whose profile has three data pins. Every example that takes its load-cell pins from the profile uses it.
+
+```cpp
+const uint8_t kHxData[] = ITRUSS_PIN_HX_DATA;
+ITRUSS_REQUIRE_HX_PINS(kHxData, kCells);
+```
+
+### Build options
+
+| Macro | Default | Effect |
+|---|---|---|
+| `ITRUSS_BUZZER_USE_TONE` | not defined | `Buzzer<Pin>` uses `tone()` even on Timer 1's pin. Define it before the include |
+| `ITRUSS_FIX_MILLIS` | 1 on an ATmega2560 or 1280 with the AVR core (Mega), not defined elsewhere | `NeoPixelSink::show()` adds the time the strip cost `millis()` back to the core's `timer0_millis` ([Pixel sinks](#pixel-sinks)). Define it as 0 before the include to switch that off. It works only with the AVR core |
+| `ITRUSS_SOLVER_PIVOTING` | 0 on AVR boards with less than 4 KB of RAM (`RAMEND < 0x1000`: Uno, Nano, Leonardo, Micro), 1 elsewhere | 1: the stiffness matrix is factorised with pivoting, and the threshold for "singular" grows with the size of the truss. 0: plain factorisation with a fixed threshold, which leaves TwoCellTriangle 520 bytes smaller on an Uno; it gives the right verdict on every case of the solver tests up to eight panels, far more truss than fits in 2 KB of RAM ([ARCHITECTURE.md](ARCHITECTURE.md#telling-a-mechanism-from-a-structure)). It is read where the solver is compiled, so a `#define` in the sketch does not reach it: set it for the whole build, for example with `--build-property "compiler.cpp.extra_flags=-DITRUSS_SOLVER_PIVOTING=1"` in arduino-cli or `build_flags` in PlatformIO |
+| `ITRUSS_HAS_EEPROM` | detected from the core ([Persistence](#persistence)) | 0: `BoardStorage` keeps nothing. Define it before the include to override the detection |
 
 ## Writing your own sink or adapter
 
@@ -1016,7 +1159,7 @@ virtual bool read(uint8_t index, float& force) const = 0;  // false if not deliv
 virtual bool overloaded() const = 0;                       // any sensor near its physical rating
 ```
 
-**`Hal`** ([Hal.h](../src/itruss/drivers/Hal.h)): the board services the HX711 driver uses. `ArduinoHal` implements it with the Arduino API.
+**`Hal`** ([Hal.h](../src/itruss/drivers/Hal.h)): the board services the HX711 driver uses. `ArduinoHal` implements it with the Arduino API; on the ESP32 its critical section is a FreeRTOS one (`portENTER_CRITICAL`), because `noInterrupts()` did nothing there before version 2 of the core.
 
 ```cpp
 virtual void pinOutput(uint8_t pin) = 0;
@@ -1028,7 +1171,7 @@ virtual void enterCritical() = 0;   // begin a section that must not be interrup
 virtual void exitCritical() = 0;
 ```
 
-**`ToneOutput`** ([Hal.h](../src/itruss/drivers/Hal.h)): a tone source for `ToneSequencer`. `TonePin` implements it with `tone()`.
+**`ToneOutput`** ([Hal.h](../src/itruss/drivers/Hal.h)): a tone source for `ToneSequencer`. `TonePin` implements it with `tone()`, and `FixedTonePin<Pin>` with Timer 1 where it can and `tone()` elsewhere ([Audio sinks](#audio-sinks)).
 
 ```cpp
 virtual void toneOn(uint16_t hertz) = 0;
@@ -1045,16 +1188,21 @@ virtual void writeBytes(const uint8_t* data, uint8_t length) = 0;
 
 ```cpp
 virtual int readByte() = 0;                 // next received byte, or -1 if nothing is waiting
-virtual void writeByte(uint8_t value) = 0;
+virtual void writeByte(uint8_t value) = 0;  // may wait while the send buffer is full
+virtual int writeRoom() { return -1; }      // bytes writeByte() takes now without waiting
 ```
+
+`writeRoom()` is the one function with a default. Return how many bytes `writeByte()` would take right now without waiting, or -1 if the port cannot tell; -1 means writing costs no time, which is true of a PC and of a test. The console's telemetry stream goes by it so that it never waits for the port. `StreamPort::writeRoom()` returns `Stream::availableForWrite()`; a stream that has only ever answered 0 there (`SoftwareSerial`, for one, has no send buffer) is reported as -1.
 
 **`Storage`** ([Settings.h](../src/itruss/app/Settings.h)): non-volatile bytes for `Settings`. `BoardStorage` implements it.
 
 ```cpp
 virtual uint8_t readByte(uint16_t address) = 0;
 virtual void writeByte(uint16_t address, uint8_t value) = 0;
-virtual void commit() = 0;                  // flush on platforms that buffer writes
+virtual bool commit() = 0;                  // flush where writes are buffered; false if refused
 ```
+
+`commit()` returns `false` if the medium refused the write, and `true` otherwise, also where writes go straight to the medium. `save()` returns `false` as soon as `commit()` does; otherwise it believes only what it reads back. A back end that keeps the bytes in RAM until `commit()` must return the medium's real answer, because its RAM copy reads back intact either way ([ARCHITECTURE.md](ARCHITECTURE.md#a-new-storage-back-end-storage)).
 
 **`CharDisplay`** ([StatusDisplay.h](../src/itruss/app/StatusDisplay.h)): a character display for `StatusDisplay`. `LcdDisplay<Lcd>` implements it.
 

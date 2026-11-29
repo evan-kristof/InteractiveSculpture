@@ -6,7 +6,7 @@ A browser page that runs the sculpture's firmware and shows what it would do: a 
 
 ## What is real and what is illustration
 
-The page does not imitate the firmware. It *runs* it: the sources in [`src/`](../src) are compiled to a 42 kB WebAssembly module ([`simulator/wasm`](../simulator/wasm)), the same code that goes onto a board.
+The page does not imitate the firmware. It *runs* it: the sources in [`src/`](../src) are compiled to a WebAssembly module of about 46 KB (46173 bytes, [`simulator/wasm`](../simulator/wasm)), the same code that goes onto a board.
 
 | You see or hear | Where it comes from |
 |---|---|
@@ -59,7 +59,7 @@ URL parameters: `preset=0..4`, `quality=low` for slow graphics hardware, `tone=a
 | 39 s | all weights off | 2.5 s later it heals itself |
 | 47 s | 5 lb | ready for the next visitor |
 
-For this story the demo sets its own capacities (`applyDemoCapacities`): strong chords, and thin braces in the two centre panels that are much weaker in compression than in tension. They were chosen with the influence matrix so that the failures arrive one at a time.
+For this story the demo sets its own capacities (`applyDemoCapacities`): strong chords, and thin braces in the two centre panels that are much weaker in compression than in tension. They were chosen with the influence matrix so that the failures arrive one at a time. The page sets them through `sim_set_capacity`, which also calls the firmware's `capacitiesChanged()`, so the automatic "hands off" threshold follows the weakest member, as it does on a board after the console's `limit`.
 
 ## Rebuilding the firmware module
 
@@ -69,7 +69,7 @@ After a change in `src/` or in [`sim_api.cpp`](../simulator/wasm/sim_api.cpp):
 simulator/wasm/build.sh
 ```
 
-This needs clang with the wasm32 target, lld and wasi-libc (on Debian or Ubuntu: `sudo apt install clang lld wasi-libc libclang-rt-18-dev-wasm32`). The module has no imports: it is the firmware and nothing else, and the page drives it through the functions exported by `sim_api.cpp` (`sim_init`, `sim_step`, `sim_set_load`, `sim_pixels`, ...).
+This needs clang with the wasm32 target, lld and wasi-libc (on Debian or Ubuntu: `sudo apt install clang lld wasi-libc libclang-rt-18-dev-wasm32`). It compiles as C++11, like the boards, so that nothing builds only in the browser. The module has no imports: it is the firmware and nothing else, and the page drives it through the functions exported by `sim_api.cpp` (`sim_init`, `sim_step`, `sim_set_load`, `sim_pixels`, ...).
 
 ## Rendering the film
 

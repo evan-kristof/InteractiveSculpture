@@ -70,7 +70,7 @@ A set of printable cards to go with a classroom sculpture: predict the sign of e
 
 An ESP32 with two I2S amplifiers (MAX98357A) can mix several samples at once and pan them. Every sound the engine emits already carries a place along the sculpture, so a snap on the left would come from the left speaker, and creaks would wander with the load.
 
-*Needs:* an `AudioSink` that mixes a few voices from flash. The sample pack is small enough to embed (about 400 kB as mono MP3; less as 22 kHz ADPCM).
+*Needs:* an `AudioSink` that mixes a few voices from flash. The sample pack is small enough to embed (about 350 KB as mono MP3; less as 22 kHz ADPCM).
 
 ### Material packs (S)
 
@@ -104,11 +104,13 @@ On an ESP32: serve the dashboard from the board, stream telemetry over a WebSock
 
 ### Health reporting (S)
 
-The firmware already knows when a load cell is missing, stuck or drifting. Send that somewhere a technician will see it (a daily line over serial to a logging computer, an MQTT message from an ESP32) before a visitor reports a dark member.
+The firmware already knows when a load cell is missing, railed (stuck at the end of its range) or frozen. Send that somewhere a technician will see it (a daily line over serial to a logging computer, an MQTT message from an ESP32) before a visitor reports a dark member.
+
+*Needs:* a reporter on the existing events. Drift is not reported yet: where zero tracking is on (ClassicTriangle, PrattBridge and Legacy2021Hardware switch it on), it follows drift, within four windows of the last tare, without saying how far it has gone. A health line could show how far each cell's zero has moved since the last tare.
 
 ### A third dimension (L)
 
-Space trusses: three degrees of freedom per joint. The solver's structure carries over; the storage grows by about half, and the light mapping needs to cope with members that hide each other.
+Space trusses: three degrees of freedom per joint. The solver's structure carries over, but there are half as many degrees of freedom again, and its packed stiffness factor grows with their square: about twice the memory for the same joints. The light mapping needs to cope with members that hide each other.
 
 ## Not worth doing
 
