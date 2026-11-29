@@ -14,7 +14,7 @@ This is written to be useful rather than polite. The 2020 and 2021 builds were s
 | A sensor is unplugged | The sketch hangs for good (F4) | That sensor is flagged; the rest keeps running where the model allows |
 | Calibration | One factor shared by all cells, lost at power-off (F7) | Per cell, stored with a checksum |
 | Boards | Mega only in practice (F12) | AVR, SAMD, Renesas, ESP32, RP2040 and others through one board profile |
-| Tests | None | 126 host test cases, AVR-versus-desktop parity check, CI |
+| Tests | None | 127 host test cases, AVR-versus-desktop parity check, CI |
 | Licence | Claimed MIT, no licence file (F14) | `LICENSE` present |
 
 ## Findings
