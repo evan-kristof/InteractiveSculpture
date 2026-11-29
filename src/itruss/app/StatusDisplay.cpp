@@ -62,14 +62,16 @@ void StatusDisplay::memberRow(const Structure& structure, uint8_t member, char* 
   row[2] = (char)('0' + number % 10u);
 
   const MemberState& s = structure.member(member);
-  if (s.faulted) {
-    const char text[] = "NO SIGNAL";
-    for (uint8_t i = 0; text[i] != '\0' && (uint8_t)(4u + i) < columns_; ++i) row[4u + i] = text[i];
-    return;
-  }
-  if (s.phase == kMemberSnapped) {
-    const char text[] = "** SNAPPED *";
-    for (uint8_t i = 0; text[i] != '\0' && (uint8_t)(4u + i) < columns_; ++i) row[4u + i] = text[i];
+  if (s.faulted || s.phase == kMemberSnapped) {
+    // "M03 * BUCKLED *": say how it failed - the two look different on the sculpture too.
+    FlashString text = s.faulted ? ITRUSS_STR("NO SIGNAL")
+                                 : (s.failure == kFailBuckle ? ITRUSS_STR("* BUCKLED *")
+                                                             : ITRUSS_STR("* SNAPPED *"));
+    for (uint8_t c = 4; c < columns_; ++c, ++text) {
+      const char ch = (char)ITRUSS_FLASH_U8(text);
+      if (ch == '\0') break;
+      row[c] = ch;
+    }
     return;
   }
 

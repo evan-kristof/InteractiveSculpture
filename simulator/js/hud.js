@@ -202,6 +202,9 @@ export class Hud {
     });
 
     // ---- weights ----
+    // The caption owns the bottom of the frame: a weight tag that would sit on it is left out.
+    const captionShown = (this.fader.items.get(this.caption)?.value ?? 0) > 0.02;
+    const captionTop = captionShown ? this.captionText.getBoundingClientRect().top : Infinity;
     const hung = twin.weights.filter((w) => w.state === 'hung' && twin.mode !== 'collapsed');
     while (this.loadTags.length < hung.length) this.loadTags.push(element('div', 'hud-load', this.tags));
     this.loadTags.forEach((node, i) => {
@@ -212,9 +215,10 @@ export class Hud {
       const w = hung[i];
       const stack = hung.filter((other, j) => other.load === w.load && j < i).length;
       const p = scene.project(scene.worldPoint(w.particle.x, w.particle.y - 0.075), width, height);
+      const y = p.y + 6 + stack * 18;
       node.textContent = `${w.pounds} ${this.unit}`;
-      node.style.opacity = 1;
-      node.style.transform = `translate(${p.x.toFixed(1)}px, ${(p.y + 6 + stack * 18).toFixed(1)}px) translate(-50%, 0)`;
+      node.style.opacity = y + height * 0.03 > captionTop ? 0 : 1;
+      node.style.transform = `translate(${p.x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, 0)`;
     });
 
     // ---- toasts ----

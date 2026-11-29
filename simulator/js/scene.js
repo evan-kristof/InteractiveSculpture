@@ -136,7 +136,7 @@ const FinishShader = {
   uniforms: {
     tDiffuse: { value: null },
     time: { value: 0 },
-    grain: { value: 0.012 },
+    grain: { value: 0.009 },
     vignette: { value: 0.36 },
     aberration: { value: 0.00028 },
   },
@@ -838,24 +838,36 @@ export class SculptureScene {
     }
   }
 
-  render(shake = 0) {
+  /**
+   * Put the camera where the coming frame will be drawn from. render() does this itself, but
+   * anything that projects points onto the screen first (the overlay's tags) needs it done
+   * before, or it would use the camera of the frame before.
+   */
+  aim(shake = 0) {
     const t = this.clock;
     // Camera shake: a few incommensurate sines, so it never repeats visibly.
-    const sx = shake * 0.012 * (Math.sin(t * 61) + 0.6 * Math.sin(t * 97 + 1.3));
-    const sy = shake * 0.010 * (Math.sin(t * 73 + 0.4) + 0.6 * Math.sin(t * 113));
+    this.shakeX = shake * 0.012 * (Math.sin(t * 61) + 0.6 * Math.sin(t * 97 + 1.3));
+    this.shakeY = shake * 0.010 * (Math.sin(t * 73 + 0.4) + 0.6 * Math.sin(t * 113));
+    if (!this.freeCamera) {
+      const { position, target } = this.cameraBase;
+      this.camera.position.set(position.x + this.shakeX, position.y + this.shakeY, position.z);
+      this.camera.lookAt(target.x + this.shakeX * 0.6, target.y + this.shakeY * 0.6, target.z);
+    }
+    this.camera.updateMatrixWorld();
+  }
+
+  render(shake = 0) {
+    this.aim(shake);
+    this.finish.uniforms.time.value = this.clock;
     if (this.freeCamera) {
       // Somebody else (orbit controls) owns the camera: shake it and put it back.
-      this.camera.position.x += sx;
-      this.camera.position.y += sy;
-      this.finish.uniforms.time.value = Math.floor(t * 24) / 24;
+      this.camera.position.x += this.shakeX;
+      this.camera.position.y += this.shakeY;
       this.composer.render();
-      this.camera.position.x -= sx;
-      this.camera.position.y -= sy;
+      this.camera.position.x -= this.shakeX;
+      this.camera.position.y -= this.shakeY;
       return;
     }
-    this.camera.position.set(this.cameraBase.position.x + sx, this.cameraBase.position.y + sy, this.cameraBase.position.z);
-    this.camera.lookAt(this.cameraBase.target.x + sx * 0.6, this.cameraBase.target.y + sy * 0.6, this.cameraBase.target.z);
-    this.finish.uniforms.time.value = Math.floor(t * 24) / 24;
     this.composer.render();
   }
 }

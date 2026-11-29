@@ -5,7 +5,7 @@
  * While the sculpture is loaded each row shows one member:
  *
  *     M03 T 12.3lb 87%        member 3, tension, 12.3 lb, at 87 % of its capacity
- *     M07 ** SNAPPED **
+ *     M07 * SNAPPED *         member 7 failed in tension ("* BUCKLED *": in compression)
  *
  * With more than two members the two busiest ones are shown. Only characters
  * that changed are rewritten and nothing ever waits, so the display cannot

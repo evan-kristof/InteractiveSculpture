@@ -19,8 +19,9 @@ const uint8_t kCmdPlayMp3Folder = 0x12; // parameter n plays /mp3/000n.mp3
 const uint16_t kBootDelayMs = 1500;     // the module indexes the card after power-up
 const uint8_t kCommandGapMs = 60;       // it drops commands that arrive closer together
 
-/// Rough length of each sample in the pack, in units of 100 ms (index = SoundId).
-const uint8_t kDuration[kSoundCount] ITRUSS_FLASH = {0, 15, 6, 12, 15, 22, 25, 45, 25, 12, 7, 5};
+/// How long each sample of the pack in extras/sounds keeps the player busy, in units of
+/// 100 ms (index = SoundId). A little less than the file: the last of a reverb tail may be cut.
+const uint8_t kDuration[kSoundCount] ITRUSS_FLASH = {0, 15, 8, 12, 18, 18, 17, 40, 26, 12, 10, 6};
 
 uint8_t priorityOf(uint8_t sound) {
   switch (sound) {

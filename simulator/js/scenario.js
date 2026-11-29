@@ -77,6 +77,7 @@ const CUES = [
   { t: 26.6, hang: [3, 6], from: 1 },      // 6 lb beside it: the left brace buckles
   { t: 33.6, hang: [2, 4], from: -1 },     // 4 lb more: its partner ruptures, nothing is left
   { t: 38.6, take: 'all' },                // hands off: 2.5 s later the firmware heals itself
+  { t: 47.3, hang: [2, 5], from: 1 },      // and it is ready for the next visitor
 ];
 
 function smooth(t) { return t * t * (3 - 2 * t); }

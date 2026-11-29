@@ -75,6 +75,7 @@ function advance(dt, draw = true) {
   ];
 
   scene.update(firmware, twin, dt);
+  scene.aim(twin.shake);  // before the overlay projects its tags onto the screen
   hud.handle(events, firmware, twin, scene, size);
   hud.update(firmware, twin, scene, dt, size);
   if (draw) scene.render(twin.shake);
@@ -94,6 +95,7 @@ if (offline) {
     /** Prepare the scripted demo. Deterministic: the same frames every time. */
     start() {
       load(DEMO_PRESET, { demo: true });
+      scene.render(0);  // a throwaway frame: compiles the shaders before the first real one
       frame = 0;
       return { fps, frames: this.frames };
     },

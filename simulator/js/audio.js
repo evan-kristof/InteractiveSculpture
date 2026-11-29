@@ -19,6 +19,7 @@ export class AudioPlayer {
     this.context = null;
     this.buffers = new Map();
     this.counter = 0;
+    this.recentCreaks = [];  // when the last few creaks started (audio clock)
   }
 
   /** Browsers only allow sound after a click or key press; call this from one. */
@@ -62,6 +63,13 @@ export class AudioPlayer {
       if (name === 'creak' || item.kind === 'foley') source.playbackRate.value = 0.88 + ((this.counter * 37) % 25) / 100;
       const gain = this.context.createGain();
       gain.gain.value = (GAIN[name] ?? 0.6) * (0.35 + 0.65 * (item.intensity ?? 1));
+      if (name === 'creak') {
+        // A burst of creaks is one groan, not a dozen at full level on top of each other.
+        const now = this.context.currentTime;
+        this.recentCreaks = this.recentCreaks.filter((t) => now - t < 0.5);
+        gain.gain.value /= Math.sqrt(1 + this.recentCreaks.length);
+        this.recentCreaks.push(now);
+      }
       const pan = this.context.createStereoPanner ? this.context.createStereoPanner() : null;
       if (pan) pan.pan.value = ((item.place ?? 0.5) - 0.5) * 1.4;
       source.connect(gain);

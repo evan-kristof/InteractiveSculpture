@@ -11,10 +11,12 @@
  *   critical     white-hot with crackling sparkles
  *   SNAP         white flash, the light recoils from the break towards both joints
  *                throwing sparks, then embers
- *   collapse     strobe, then darkness sweeps outward from the failure
+ *   collapse     two white flickers, then darkness sweeps outward from the failure
  *   healing      a weld seam runs from the joints back to the break
  *   fault        amber double-blink (a sensor is unplugged)
- *   alarm        red/white strobe (a load cell is near its real rating)
+ *   alarm        slow red/white alternation (a load cell is near its real rating)
+ *
+ * Nothing flashes more than three times a second; see the note in LightEngine.cpp.
  *
  * All per-pixel maths is 8-bit fixed point; the engine keeps two bytes of
  * state per member and writes straight into the strip's own buffer.

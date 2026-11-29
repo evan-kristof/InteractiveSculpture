@@ -16,17 +16,20 @@ permissions:
 env:
   # Which examples are built for which class of board.
   SKETCHES_SMALL: |
+    - examples/Minimal
     - examples/ClassicTriangle
     - examples/TwoCellTriangle
     - examples/SimulatedDemo
     - examples/Calibration
     - examples/SelfTest
   SKETCHES_32U4: |
+    - examples/Minimal
     - examples/ClassicTriangle
     - examples/SimulatedDemo
     - examples/Calibration
     - examples/SelfTest
   SKETCHES_BIG: |
+    - examples/Minimal
     - examples/ClassicTriangle
     - examples/TwoCellTriangle
     - examples/SimulatedDemo
@@ -77,6 +80,34 @@ jobs:
           arduino-cli core install arduino:avr
       - name: Compare
         run: python3 extras/avr-parity/run.py
+
+  # ---------------------------------------------------------------------------------------
+  # The browser simulator runs the library as WebAssembly. Check the module that is committed
+  # (it is what people get), then rebuild it from src/ and check that one as well.
+  # ---------------------------------------------------------------------------------------
+  simulator:
+    name: Simulator module (WebAssembly)
+    runs-on: ubuntu-24.04  # pinned: the package names below are those of this release
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Smoke-test the committed module
+        run: node simulator/wasm/smoke.mjs
+      - name: Install the WebAssembly toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld wasi-libc libclang-rt-18-dev-wasm32
+      - name: Rebuild from src/
+        run: simulator/wasm/build.sh
+      - name: Smoke-test the rebuilt module
+        run: node simulator/wasm/smoke.mjs
+      - name: Check the scripts
+        run: |
+          for file in simulator/js/*.js tools/render/*.mjs; do node --check "$file"; done
+          python3 -m py_compile tools/audio/sfx.py tools/audio/mix.py
+          bash -n tools/render/film.sh simulator/wasm/build.sh
 
   lint:
     name: Arduino library lint

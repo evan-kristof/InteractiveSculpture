@@ -1,5 +1,12 @@
 /**
  * @file LightEngine.cpp
+ *
+ * A note on flashing. This runs in public spaces, in the dark, at full LED brightness, so
+ * no effect here flashes a large part of the sculpture more than three times in any second
+ * (the general flash threshold of WCAG 2.3.1): the collapse flickers white twice, the alarm
+ * alternates 1.4 times a second, and a warning pulse stays at or below 2 Hz. Keep it that
+ * way when adding effects; tests/test_light_sound.cpp counts the flashes.
+ *
  * SPDX-License-Identifier: MIT
  */
 #include "LightEngine.h"
@@ -15,7 +22,9 @@ const uint16_t kBootFadeMs = 360;        // white fade-out at the end
 const uint16_t kSnapFlashMs = 70;        // full white
 const uint16_t kSnapRecoilMs = 450;      // light retreats from the break
 const uint16_t kSnapEmberMs = 2600;      // sparks die away
-const uint16_t kCollapseStrobeMs = 320;  // everything strobes
+const uint16_t kCollapseStrobeMs = 320;  // everything flickers red / white ...
+const uint8_t kCollapseBlinkMs = 80;     // ... changing this often: two white flashes in all
+const uint16_t kAlarmHalfPeriodMs = 350; // alarm: red / white, 1.4 times per second
 const uint8_t kCollapseWaveMs = 5;       // delay per unit of distance from the failure
 const uint16_t kCollapseFlashMs = 110;   // last flash of a member before it goes out
 const uint16_t kCollapseSparkMs = 1800;  // sparks after it went out
@@ -268,7 +277,8 @@ void LightEngine::renderBoot(Frame& f, uint16_t ageMs) {
 }
 
 void LightEngine::renderStrobe(Frame& f) {
-  const bool white = ((f.nowMs / 90u) & 1u) != 0;
+  // Urgent, but slow: see the note on flashing at the top of this file.
+  const bool white = ((f.nowMs / kAlarmHalfPeriodMs) & 1u) != 0;
   for (uint16_t i = 0; i < f.pixelCount; ++i) {
     put(f, i, 255, white ? (uint8_t)255 : (uint8_t)0, white ? (uint8_t)255 : (uint8_t)0);
   }
@@ -305,7 +315,8 @@ void LightEngine::renderLoaded(Frame& f, const MemberState& s, const Segment& se
   uint8_t sparkle = 0;
   if (s.phase == kMemberWarning || s.phase == kMemberCritical) {
     const uint8_t depth = (uint8_t)(40u + scale8(130, bandPosition(u, f.warn8)));
-    pulse = (uint8_t)(255u - depth + scale8(depth, sin8((uint8_t)(phase >> 7))));
+    // One pulse per pass of the flow bands: 1.5 per second at "warn", 2 at the limit.
+    pulse = (uint8_t)(255u - depth + scale8(depth, sin8(flow)));
     if (s.phase == kMemberCritical) {
       sparkle = (uint8_t)(18u + scale8(60, bandPosition(u, f.critical8)));
     }
@@ -443,7 +454,7 @@ void LightEngine::renderHealing(Frame& f, const MemberState& s, const Segment& s
 void LightEngine::renderCollapse(Frame& f, const MemberState& s, const Segment& seg, uint8_t m,
                                  uint32_t ageMs, uint8_t originPlace) {
   if (ageMs < kCollapseStrobeMs) {
-    if (((ageMs / 45u) & 1u) != 0) {
+    if (((ageMs / kCollapseBlinkMs) & 1u) != 0) {
       fill(f, seg, 255, 255, 255);
     } else {
       fill(f, seg, 255, 30, 10);

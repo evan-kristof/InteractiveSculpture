@@ -44,10 +44,16 @@ def silence(duration):
 
 
 def spectrum_filter(signal, gain):
-    """Filter by multiplying the spectrum with gain(frequency)."""
-    spectrum = np.fft.rfft(signal)
-    frequency = np.fft.rfftfreq(len(signal), 1 / RATE)
-    return np.fft.irfft(spectrum * gain(frequency), len(signal))
+    """Filter by multiplying the spectrum with gain(frequency).
+
+    A filter made this way has no delay, so it rings before a sharp onset as well as after it.
+    The signal is padded with silence while it is filtered: without that the ringing ahead of
+    an onset at the start of the buffer wraps round and comes out at the end as a faint echo.
+    """
+    pad = int(0.25 * RATE)
+    padded = np.concatenate([np.zeros(pad), signal, np.zeros(pad)])
+    frequency = np.fft.rfftfreq(len(padded), 1 / RATE)
+    return np.fft.irfft(np.fft.rfft(padded) * gain(frequency), len(padded))[pad:pad + len(signal)]
 
 
 def lowpass(signal, cutoff, order=2):
@@ -77,7 +83,9 @@ def modes(rng, duration, partials):
     out = np.zeros_like(t)
     for frequency, amplitude, tau in partials:
         out += amplitude * np.sin(2 * np.pi * frequency * t + rng.uniform(0, 2 * np.pi)) * np.exp(-t / tau)
-    return out * np.minimum(1, t / 0.0006)
+    # Ease in over a fraction of a millisecond, and out over the last third: a partial that is
+    # still ringing when the buffer ends must not stop dead.
+    return out * np.minimum(1, t / 0.0006) * np.clip((duration - t) / (0.33 * duration), 0, 1) ** 2
 
 
 def bar_partials(fundamental, brightness=1.0, ring=1.0, count=6):
@@ -106,11 +114,15 @@ def room(rng, signal, wet=0.22, rt60=1.3, tail=1.6):
     length = int(tail * RATE)
     t = np.arange(length) / RATE
     out = []
+    signal = signal.copy()
+    edge = min(len(signal), int(0.04 * RATE))
+    signal[-edge:] *= np.linspace(1, 0, edge)  # whatever is left at the end of the dry sound
     padded = np.concatenate([signal, np.zeros(length)])
     for _ in range(2):  # a different impulse response per ear
         impulse = rng.standard_normal(length) * np.exp(-6.91 * t / rt60)
         impulse = lowpass(highpass(impulse, 180), 5200)
         impulse[: int(0.012 * RATE)] *= np.linspace(0, 1, int(0.012 * RATE))  # pre-delay
+        impulse[-length // 8:] *= np.linspace(1, 0, length // 8) ** 2          # die away, do not stop
         impulse /= np.sqrt(np.sum(impulse ** 2))
         size = len(padded) + length
         wet_signal = np.fft.irfft(np.fft.rfft(padded, size) * np.fft.rfft(impulse, size), size)[: len(padded)]
@@ -166,7 +178,7 @@ def make_creak(rng, variant):
     duration, rate_from, rate_to, centre, ping = styles[variant % len(styles)]
     if ping:
         # A single "tink" as the metal lets go.
-        out = modes(rng, duration, bar_partials(centre, 0.8, 0.25)) * 0.7
+        out = modes(rng, duration, bar_partials(centre, 0.8, 0.07)) * 0.7
         out += bandpass(noise(rng, duration), 2500, 9000) * decay(duration, 0.004) * 0.6
         return room(rng, out, wet=0.25, tail=0.9)
     n = int(duration * RATE)

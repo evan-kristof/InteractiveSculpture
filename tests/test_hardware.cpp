@@ -923,7 +923,7 @@ TEST(lcd_states_and_the_two_busiest_members) {
     s.update(now);
     display.update(s.structure(), now);
   }
-  CHECK(grid.line(0, 20) == "M19 ** SNAPPED *    ");
+  CHECK(grid.line(0, 20) == "M19 * SNAPPED *     ");  // it was in tension
 
   for (; now < 4200; now += 10) {
     s.structure().injectLoads(heavy);
@@ -937,6 +937,25 @@ TEST(lcd_states_and_the_two_busiest_members) {
   s.update(now);
   display.update(s.structure(), now + 300);
   CHECK(grid.line(0, 20) == "!! TOO MUCH !!      ");
+}
+
+TEST(lcd_tells_a_buckled_member_from_a_snapped_one) {
+  DirectSculpture<3> s;
+  fakes::CharGrid grid;
+  StatusDisplay display(grid, 16);
+  s.setCapacityAll(10.0f, 10.0f);
+  s.begin(0);
+  uint32_t now = 0;
+  for (; now < 1500; now += 10) {
+    s.structure().setSensor(0, -11.5f);  // compression beyond its limit: it buckles
+    s.structure().setSensor(1, 4.0f);
+    s.structure().setSensor(2, 0.0f);
+    s.update(now);
+    display.update(s.structure(), now);
+  }
+  CHECK(s.structure().member(0).phase == kMemberSnapped);
+  CHECK(grid.line(0) == "M01 * BUCKLED * ");
+  CHECK(grid.line(1) == "M02 T  4.0lb 40%");
 }
 
 // ---- the whole chain ---------------------------------------------------------------------------

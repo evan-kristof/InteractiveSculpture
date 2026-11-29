@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: MIT
  */
 #include <algorithm>
+#include <numeric>
 #include <vector>
 
 #include "InteractiveTruss.h"
@@ -213,6 +214,55 @@ TEST(lights_collapse_takes_the_surviving_members_down) {
     CHECK_EQ(rig.pixels.g(i), 0);
     CHECK_EQ(rig.pixels.b(i), 0);
   }
+}
+
+TEST(lights_never_flash_more_than_three_times_a_second) {
+  // The sculpture stands in public, in the dark. WCAG 2.3.1: no more than three flashes in
+  // any one-second period. A flash here = the total light output swinging from the lower
+  // third of its range into the upper third (sparkle and flow are ripples, not flashes).
+  // Counted with the full show running (gamma, flow, attract).
+  auto worstSecond = [](Rig& rig, uint32_t durationMs, float utilization) {
+    std::vector<long> level;
+    for (uint32_t t = 0; t < durationMs; t += 10) {
+      rig.run(5, utilization);  // run() steps 5 ms twice: one sample per 10 ms
+      level.push_back(rig.pixels.sum(0, rig.pixels.pixelCount()));
+    }
+    const long low = *std::min_element(level.begin(), level.end());
+    const long high = *std::max_element(level.begin(), level.end());
+    std::vector<int> rising(level.size(), 0);
+    bool bright = level[0] > (low + high) / 2;
+    for (size_t i = 1; i < level.size(); ++i) {
+      if (!bright && level[i] > low + (high - low) * 2 / 3) {
+        bright = true;
+        rising[i] = 1;
+      } else if (bright && level[i] < low + (high - low) / 3) {
+        bright = false;
+      }
+    }
+    int worst = 0;
+    for (size_t i = 0; i + 100 <= rising.size(); ++i) {
+      worst = std::max(worst, std::accumulate(rising.begin() + (long)i, rising.begin() + (long)i + 100, 0));
+    }
+    return high - low < 3 * 255 ? 0 : worst;  // a steady picture has no flashes at all
+  };
+
+  Rig alarm(false);
+  alarm.run(1500, 0.3f);
+  alarm.st().setAlarm(true);
+  const int alarmFlashes = worstSecond(alarm, 4000, 0.3f);
+  CHECK(alarmFlashes >= 1 && alarmFlashes <= 3);
+
+  Rig warning(false);
+  warning.sculpture.behavior().snapEnabled = false;
+  warning.run(1500, 0.5f);
+  const int pulses = worstSecond(warning, 4000, 0.99f);
+  CHECK(pulses >= 1 && pulses <= 3);
+
+  Rig collapse(false);
+  collapse.run(1500, 0.5f);
+  const int flickers = worstSecond(collapse, 3000, 1.25f);  // snap, collapse and what follows
+  CHECK_EQ(collapse.st().state(), kStateCollapsed);
+  CHECK(flickers >= 1 && flickers <= 3);
 }
 
 TEST(lights_heal_sweeps_from_the_joints_and_ends_at_rest) {
