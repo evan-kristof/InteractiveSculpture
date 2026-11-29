@@ -1,0 +1,34 @@
+{
+  "name": "InteractiveTruss",
+  "version": "3.0.0",
+  "description": "Turns a truss into an interactive sculpture: HX711 load cells in, structural member forces out as light (addressable or plain LEDs) and sound (buzzer or DFPlayer Mini). Includes a direct-stiffness truss solver so a few sensors can drive many members, and virtual snap / collapse / heal effects.",
+  "keywords": ["truss", "load cell", "hx711", "structural engineering", "neopixel", "ws2812", "interactive", "sculpture", "education"],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/evan-kristof/InteractiveSculpture.git"
+  },
+  "authors": [
+    {"name": "Chris Larson"},
+    {"name": "Omar Waked"},
+    {"name": "Evan Snow"}
+  ],
+  "license": "MIT",
+  "homepage": "https://github.com/evan-kristof/InteractiveSculpture",
+  "frameworks": "arduino",
+  "platforms": "*",
+  "headers": "InteractiveTruss.h",
+  "dependencies": [
+    {"owner": "adafruit", "name": "Adafruit NeoPixel", "version": ">=1.10.0"}
+  ],
+  "examples": [
+    {"name": "SimulatedDemo", "base": "examples/SimulatedDemo", "files": ["SimulatedDemo.ino"]},
+    {"name": "ClassicTriangle", "base": "examples/ClassicTriangle", "files": ["ClassicTriangle.ino"]},
+    {"name": "TwoCellTriangle", "base": "examples/TwoCellTriangle", "files": ["TwoCellTriangle.ino"]},
+    {"name": "PrattBridge", "base": "examples/PrattBridge", "files": ["PrattBridge.ino"]},
+    {"name": "Calibration", "base": "examples/Calibration", "files": ["Calibration.ino"]},
+    {"name": "SelfTest", "base": "examples/SelfTest", "files": ["SelfTest.ino"]}
+  ],
+  "export": {
+    "exclude": ["docs", "extras", "tests", "simulator", "tools", ".github"]
+  }
+}

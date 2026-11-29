@@ -1,0 +1,95 @@
+#######################################
+# Syntax colouring for InteractiveTruss
+#######################################
+
+# Classes and types (KEYWORD1)
+Sculpture	KEYWORD1
+DirectSculpture	KEYWORD1
+Structure	KEYWORD1
+TrussModel	KEYWORD1
+TrussSolver	KEYWORD1
+ForceEstimator	KEYWORD1
+LightEngine	KEYWORD1
+SoundEngine	KEYWORD1
+DemoPlayer	KEYWORD1
+Demo	KEYWORD1
+LoadCell	KEYWORD1
+LoadCellArray	KEYWORD1
+Hx711Bank	KEYWORD1
+ToneSequencer	KEYWORD1
+BuzzerAudio	KEYWORD1
+DfPlayer	KEYWORD1
+NeoPixelSink	KEYWORD1
+DiscreteLeds	KEYWORD1
+LedPins	KEYWORD1
+PushButton	KEYWORD1
+Console	KEYWORD1
+ConsoleTargets	KEYWORD1
+Settings	KEYWORD1
+SettingsTargets	KEYWORD1
+BoardStorage	KEYWORD1
+StatusDisplay	KEYWORD1
+LcdDisplay	KEYWORD1
+StreamPort	KEYWORD1
+ArduinoHal	KEYWORD1
+Behavior	KEYWORD1
+LightConfig	KEYWORD1
+Palette	KEYWORD1
+
+# Methods and functions (KEYWORD2)
+begin	KEYWORD2
+beginDirect	KEYWORD2
+update	KEYWORD2
+truss	KEYWORD2
+structure	KEYWORD2
+lights	KEYWORD2
+sound	KEYWORD2
+behavior	KEYWORD2
+addJoint	KEYWORD2
+addMember	KEYWORD2
+addLoad	KEYWORD2
+addVerticalLoad	KEYWORD2
+pin	KEYWORD2
+roller	KEYWORD2
+setCapacity	KEYWORD2
+setCapacityAll	KEYWORD2
+setCapacityBySlenderness	KEYWORD2
+addMemberSensor	KEYWORD2
+addLoadSensor	KEYWORD2
+attachSensors	KEYWORD2
+attachPixels	KEYWORD2
+attachAudio	KEYWORD2
+mapMember	KEYWORD2
+mapEvenly	KEYWORD2
+setPalette	KEYWORD2
+tareAll	KEYWORD2
+setCalibrationAll	KEYWORD2
+setRatedCapacityAll	KEYWORD2
+setZeroTrackingAll	KEYWORD2
+calibrate	KEYWORD2
+reportTo	KEYWORD2
+heal	KEYWORD2
+snapMember	KEYWORD2
+equilateralTriangle	KEYWORD2
+triangle	KEYWORD2
+warren	KEYWORD2
+pratt	KEYWORD2
+howe	KEYWORD2
+
+# Namespaces
+itruss	KEYWORD3
+presets	KEYWORD3
+
+# Constants (LITERAL1)
+kPaletteEmberIce	LITERAL1
+kPaletteClassic	LITERAL1
+kPaletteAmberAzure	LITERAL1
+kPaletteNeon	LITERAL1
+kNoLimit	LITERAL1
+kNone	LITERAL1
+ITRUSS_PIN_PIXELS	LITERAL1
+ITRUSS_PIN_BUZZER	LITERAL1
+ITRUSS_PIN_BUTTON	LITERAL1
+ITRUSS_PIN_HX_CLOCK	LITERAL1
+ITRUSS_PIN_HX_DATA	LITERAL1
+ITRUSS_BOARD_BIG	LITERAL1
