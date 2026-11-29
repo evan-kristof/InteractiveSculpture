@@ -18,7 +18,8 @@
   "platforms": "*",
   "headers": "InteractiveTruss.h",
   "dependencies": [
-    {"owner": "adafruit", "name": "Adafruit NeoPixel", "version": ">=1.10.0"},
+    {"owner": "adafruit", "name": "Adafruit NeoPixel", "version": ">=1.10.0,<1.15.1", "platforms": ["raspberrypi"]},
+    {"owner": "adafruit", "name": "Adafruit NeoPixel", "version": ">=1.10.0", "platforms": ["atmelavr", "atmelmegaavr", "atmelsam", "renesas-ra", "nordicnrf52", "espressif32", "espressif8266", "teensy", "ststm32"]},
     {"owner": "arduino-libraries", "name": "LiquidCrystal", "version": ">=1.0.7"}
   ],
   "examples": [

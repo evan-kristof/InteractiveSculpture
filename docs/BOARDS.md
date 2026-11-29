@@ -39,6 +39,7 @@ Board-specific notes on the default pins:
 - **ESP32-C3**: five load-cell data pins, not six. The pin that is left, GPIO2, must be high when the chip starts, and an HX711 with a conversion waiting holds its data line low. The C3 has too few pins to avoid every strapping pin: the button is on GPIO9 (the BOOT button on most dev boards), the DFPlayer TX on GPIO2, which idles high, and the DFPlayer RX, which the driver does not use, on GPIO8 (the LED on many C3 boards).
 - **ESP8266**: three load-cell data pins (GPIO4, GPIO5, GPIO13), and no more free pins. The clock is on GPIO16 (D0): it has no pull-up, which does not matter for an output, while a data pin without one would float when its amplifier is unplugged and look like a slow amplifier. A sketch with more than three cells stops the build with the `ITRUSS_REQUIRE_HX_PINS` message ([WIRING.md](WIRING.md#default-pins)), which is why the ESP8266 builds the small set in CI, without `PrattBridge` (five cells).
 - **RP2040**: the data pins GP6 to GP11 keep clear of GP0 and GP1 (`Serial1`) and of GP4 and GP5 (the default I2C pins).
+- **Pico on the mbed core** (the Arduino mbed core, and PlatformIO's `raspberrypi` platform, which uses it): Adafruit NeoPixel 1.15.1 and later do not compile there, because they call pico-sdk 2.x functions this core's older pico-sdk lacks. Install NeoPixel 1.15.0 (Arduino IDE) or let PlatformIO pick it: `library.json` limits NeoPixel to below 1.15.1 on `raspberrypi`, which gives 1.14.0 there. The Earle Philhower core has no such limit.
 
 ### Example sets in CI
 

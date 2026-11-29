@@ -14,6 +14,20 @@ permissions:
   contents: read
 
 env:
+  # Libraries every compile job installs. The Pico on the Arduino mbed core overrides this
+  # (see LIBRARIES_MBED_RP2040).
+  LIBRARIES: |
+    - source-path: ./
+    - name: Adafruit NeoPixel
+    - name: LiquidCrystal
+  # Adafruit NeoPixel 1.15.1 and later call pico-sdk 2.x functions
+  # (pio_claim_free_sm_and_add_program_for_gpio_range) that the Arduino mbed core's older
+  # pico-sdk does not have, so on that core the last release that compiles is 1.15.0.
+  LIBRARIES_MBED_RP2040: |
+    - source-path: ./
+    - name: Adafruit NeoPixel
+      version: 1.15.0
+    - name: LiquidCrystal
   # Which examples are built for which class of board.
   SKETCHES_SMALL: |
     - examples/Minimal
@@ -221,6 +235,7 @@ jobs:
             platforms: |
               - name: arduino:mbed_rp2040
             sketches: big
+            libraries: mbed_rp2040
           - name: Teensy 4.0 (i.MX RT1062)
             fqbn: teensy:avr:teensy40
             platforms: |
@@ -239,10 +254,7 @@ jobs:
         with:
           fqbn: ${{ matrix.board.fqbn }}
           platforms: ${{ matrix.board.platforms }}
-          libraries: |
-            - source-path: ./
-            - name: Adafruit NeoPixel
-            - name: LiquidCrystal
+          libraries: ${{ matrix.board.libraries == 'mbed_rp2040' && env.LIBRARIES_MBED_RP2040 || env.LIBRARIES }}
           sketch-paths: >-
             ${{ matrix.board.sketches == 'small' && env.SKETCHES_SMALL
              || matrix.board.sketches == 'lean' && env.SKETCHES_LEAN
@@ -322,6 +334,7 @@ jobs:
           enable-warnings-report: false
 
   # PlatformIO users get the library through library.json; make sure that route builds.
+  # No lib_deps here: NeoPixel and LiquidCrystal come from library.json's dependencies.
   platformio:
     name: PlatformIO (${{ matrix.board }})
     runs-on: ubuntu-latest
@@ -341,4 +354,3 @@ jobs:
           pio ci examples/SimulatedDemo/SimulatedDemo.ino
           --lib=.
           --board=${{ matrix.board }}
-          --project-option="lib_deps=adafruit/Adafruit NeoPixel"
