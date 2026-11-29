@@ -477,6 +477,66 @@ TEST(structure_a_sensor_fault_does_not_tidy_a_wreck_away) {
   CHECK_EQ(s.st().brokenCount(), 0);
 }
 
+TEST(structure_a_wreck_is_not_collapsed_again_when_a_fault_clears) {
+  // The collapse is shown once. A cell that drops out over the wreck and comes back must not
+  // start the collapse show (its white flash) again: on an intermittent cell that would be a
+  // flash every time the cell came back.
+  Sensed s;
+  s.run(500, 60.0f);
+  CHECK_EQ(s.st().state(), kStateCollapsed);
+  const uint32_t collapsedAt = s.st().collapseSince();
+  for (int round = 0; round < 5; ++round) {
+    s.run(150, 0.0f, false);
+    CHECK_EQ(s.st().state(), kStateFault);
+    s.run(150, 0.0f, true);
+    CHECK_EQ(s.st().state(), kStateCollapsed);
+    CHECK_EQ(s.st().collapseSince(), collapsedAt);
+  }
+  CHECK_EQ(s.log.count(kEventCollapse), 1);
+}
+
+TEST(structure_a_break_in_the_tick_a_cell_is_lost_leaves_the_fault_on_show) {
+  // The console's "break" lands in the very tick in which a cell is reported missing. The
+  // fault must win: the loads cannot be known, and the visitors must see that something is
+  // wrong. It used to turn into a collapse, heal, and then rest blind for good.
+  Sensed s;
+  s.run(500, 5.0f);
+  CHECK(s.st().snapMember(1, kFailBuckle, s.now));
+  s.run(10, 5.0f, false);  // the same tick: the cell goes, the break is resolved
+  CHECK_EQ(s.st().state(), kStateFault);
+  s.run(5000, 5.0f, false);
+  CHECK_EQ(s.st().state(), kStateFault);  // still blind, and showing it
+  s.run(100, 0.0f, true);                 // the cell is back: now the wreck is shown
+  CHECK_EQ(s.st().state(), kStateCollapsed);
+  s.run(8000, 0.0f);
+  CHECK_EQ(s.st().state(), kStateRest);
+
+  // A member past its limit in the tick the fault starts does not snap either.
+  Sensed t;
+  t.run(500, 5.0f);
+  t.run(10, 30.0f, false);
+  CHECK_EQ(t.st().state(), kStateFault);
+  CHECK_EQ(t.st().brokenCount(), 0);
+}
+
+TEST(structure_a_heal_that_ends_under_load_keeps_the_warning) {
+  // A member that is mended while somebody leans on it goes straight back to its warning or
+  // critical phase, so that its pulse does not skip a frame (a one-frame blink).
+  Triangle t;
+  hold(t.sculpture, 0, 400, {Triangle::loadFor(1.4f), 0.0f});  // break it
+  CHECK(t.st().brokenCount() > 0);
+  uint32_t now = hold(t.sculpture, 410, 4000, {0.0f, 0.0f});
+  while (t.st().state() != kStateHealing && now < 20000) {
+    now = hold(t.sculpture, now + 10, now + 10, {0.0f, 0.0f});
+  }
+  CHECK_EQ(t.st().state(), kStateHealing);
+  while (t.st().state() == kStateHealing && now < 30000) {
+    now = hold(t.sculpture, now + 10, now + 10, {Triangle::loadFor(0.85f), 0.0f});
+  }
+  CHECK_EQ(t.st().state(), kStateActive);
+  CHECK_EQ(t.st().member(1).phase, kMemberWarning);  // in the very tick the heal ended
+}
+
 TEST(structure_commands_during_a_sensor_fault_do_not_hide_it) {
   Sensed s;
   s.run(500, 60.0f);

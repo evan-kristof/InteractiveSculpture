@@ -11,7 +11,7 @@
  *   critical     white-hot with crackling sparkles
  *   SNAP         white flash, the light recoils from the break towards both joints
  *                throwing sparks, then embers
- *   collapse     two white flickers, then darkness sweeps outward from the failure
+ *   collapse     one white flash, a red glow, then darkness sweeps outward from the failure
  *   healing      a weld seam runs from the joints back to the break
  *   fault        amber double-blink (a sensor is unplugged)
  *   alarm        slow red/white alternation (a load cell is near its real rating)
@@ -159,6 +159,7 @@ class LightEngine : public EventListener {
   uint16_t flashMs_;
   uint16_t frame_;
   uint16_t lastMilliamps_;
+  uint8_t limit_;  // power limiter's scale, 255 = not limiting
   Rgb flashColor_;
   uint8_t maxMembers_;
   uint8_t paletteId_;

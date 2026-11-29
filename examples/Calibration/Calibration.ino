@@ -2,13 +2,15 @@
  * Calibration - find the scale of each load cell and store it in the board's EEPROM.
  *
  * Open the serial monitor at 115200 baud (line ending: Newline) and follow the steps it
- * prints. ClassicTriangle, PrattBridge and Legacy2021Hardware read the stored values at
- * start-up (so does TwoCellTriangle where it has its console), so this only has to be done
- * once per sculpture. `save` here stores the calibration and nothing else: preferences that
- * the sculpture's own sketch has saved (palette, LED current budget ...) are left alone.
- * For a sketch that does not read the store (Minimal, TwoCellTriangle on an Uno), and on
- * boards without EEPROM (Zero, MKR, Nano 33): note the scales that `status` prints and put
- * them into your sketch with cells.cell(i).setCalibration(scale, 0).
+ * prints. ClassicTriangle (except on a Leonardo or Micro), PrattBridge and
+ * Legacy2021Hardware read the stored values at start-up (so does TwoCellTriangle where it
+ * has its console), so this only has to be done once per sculpture. `save` here stores the
+ * calibration and nothing else: preferences that the sculpture's own sketch has saved
+ * (palette, LED current budget ...) are left alone.
+ * For a sketch that does not read the store (Minimal, TwoCellTriangle on an Uno,
+ * ClassicTriangle on a Leonardo or Micro), and on boards without EEPROM (Zero, MKR,
+ * Nano 33): note the scales that `status` prints and put them into your sketch with
+ * cells.cell(i).setCalibration(scale, 0).
  *
  * The force you type is SIGNED: positive if the member holding that cell is being stretched,
  * negative if it is being squeezed. For a weight W hanging from the apex of the 60-60-60

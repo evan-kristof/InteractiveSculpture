@@ -25,12 +25,13 @@ const uint16_t kSnapFlashMs = 70;        // full white
 const uint16_t kSnapRecoilMs = 450;      // light retreats from the break
 const uint16_t kSnapEmberMs = 2600;      // sparks die away
 const uint16_t kEmberRiseMs = 250;       // the glow at the break swells, it does not pop up
-const uint16_t kCollapseStrobeMs = 320;  // everything flickers red / white ...
-const uint8_t kCollapseBlinkMs = 80;     // ... changing this often: two white flashes in all
+const uint16_t kCollapseFlashMs = 120;   // one white flash on everything still standing ...
+const uint16_t kCollapseWaveStartMs = 320;  // ... then a red glow, until the darkness sets off
 const uint16_t kAlarmHalfPeriodMs = 350; // alarm: red / white, 1.4 times per second
 const uint8_t kCollapseWaveMs = 5;       // delay per unit of distance from the failure
 const uint16_t kCollapseFadeMs = 110;    // a member going out as the darkness reaches it
 const uint16_t kCollapseSparkMs = 1800;  // sparks after it went out
+const uint8_t kLimiterRelease = 6;       // power limiter: how fast it lets go, per frame (of 255)
 
 // ---- look ----------------------------------------------------------------------------
 const uint8_t kFlowDepth = 84;     // strength of the travelling bands (of 255)
@@ -222,6 +223,7 @@ LightEngine::LightEngine(Segment* segments, uint16_t* flowPhase, uint8_t maxMemb
       flashMs_(0),
       frame_(0),
       lastMilliamps_(0),
+      limit_(255),
       maxMembers_(maxMembers),
       paletteId_(kPaletteEmberIce),
       hasFrame_(false),
@@ -553,21 +555,19 @@ void LightEngine::renderHealing(Frame& f, const MemberState& s, const Segment& s
 
 void LightEngine::renderCollapse(Frame& f, const MemberState& s, const Segment& seg, uint8_t m,
                                  uint32_t ageMs, uint8_t originPlace) {
-  if (ageMs < kCollapseStrobeMs) {
-    if (((ageMs / kCollapseBlinkMs) & 1u) != 0) {
-      fill(f, seg, 255, 255, 255);
-    } else {
-      fill(f, seg, 255, 30, 10);
-    }
+  // One white flash, not a strobe: a member that was pulsing a moment ago has used up part
+  // of its three flashes in this second already.
+  if (ageMs < kCollapseFlashMs) {
+    fill(f, seg, 255, 255, 255);
     return;
   }
 
   // Darkness spreads outward from the member that brought the structure down. Until it
-  // arrives a member glows a steady, slowly breathing red: no flicker here, the two white
-  // flashes above are all the flashing a collapse gets.
+  // arrives a member glows a steady, slowly breathing red: no flicker here, the white flash
+  // above is all the flashing a collapse gets.
   const uint8_t distance =
       s.place >= originPlace ? (uint8_t)(s.place - originPlace) : (uint8_t)(originPlace - s.place);
-  const uint32_t offAt = (uint32_t)kCollapseStrobeMs + (uint32_t)distance * kCollapseWaveMs;
+  const uint32_t offAt = (uint32_t)kCollapseWaveStartMs + (uint32_t)distance * kCollapseWaveMs;
   const uint8_t glow = (uint8_t)(150u + (sin8((uint8_t)((uint8_t)(f.nowMs >> 4) + s.place)) >> 4));
   if (ageMs < offAt) {
     fill(f, seg, glow, (uint8_t)(glow >> 3), 0);
@@ -613,7 +613,7 @@ void LightEngine::renderMember(Frame& f, const Structure& structure, uint8_t m) 
     const uint8_t origin = structure.collapseOrigin();
     const uint8_t originPlace = origin < structure.memberCount() ? structure.member(origin).place
                                                                  : (uint8_t)128;
-    renderCollapse(f, s, seg, m, f.nowMs - structure.stateSince(), originPlace);
+    renderCollapse(f, s, seg, m, f.nowMs - structure.collapseSince(), originPlace);
     return;
   }
 
@@ -682,15 +682,27 @@ bool LightEngine::update(const Structure& structure, uint32_t nowMs) {
 
   // Power limiter: an LED strip can ask for far more current than a supply (or a USB port)
   // can deliver. Estimate the draw of this frame and scale it into the budget if needed.
+  // The scale comes down at once (never over budget) but goes back up slowly: one scale
+  // for the whole strip, following a white flash on one member frame by frame, would make
+  // every other member flash with it.
   uint32_t milliamps = (f.powerSum * config_.milliampsPerChannel) / (uint32_t)255 + f.pixelCount;
+  uint8_t needed = 255;
+  const uint32_t quiescent = f.pixelCount;
+  const uint32_t active = milliamps > quiescent ? milliamps - quiescent : (uint32_t)0;
   if (config_.maxMilliamps != 0 && milliamps > config_.maxMilliamps) {
-    const uint32_t quiescent = f.pixelCount;
-    const uint32_t budget = config_.maxMilliamps > quiescent ? config_.maxMilliamps - quiescent : (uint32_t)1;
-    const uint32_t active = milliamps - quiescent;
-    uint32_t scale = (budget * (uint32_t)256) / active;
-    if (scale > (uint32_t)255) scale = (uint32_t)255;
-    sink_->scaleAll((uint8_t)scale);
-    milliamps = config_.maxMilliamps;
+    const uint32_t budget =
+        config_.maxMilliamps > quiescent ? config_.maxMilliamps - quiescent : (uint32_t)1;
+    const uint32_t scale = (budget * (uint32_t)256) / active;
+    needed = scale > (uint32_t)255 ? (uint8_t)255 : (uint8_t)scale;
+  }
+  if (needed < limit_) {
+    limit_ = needed;
+  } else {
+    limit_ = (uint8_t)(needed - limit_ > kLimiterRelease ? limit_ + kLimiterRelease : needed);
+  }
+  if (limit_ < 255) {
+    sink_->scaleAll(limit_);
+    milliamps = quiescent + ((active * limit_) >> 8);
   }
   lastMilliamps_ = milliamps > (uint32_t)65535 ? (uint16_t)65535u : (uint16_t)milliamps;
 

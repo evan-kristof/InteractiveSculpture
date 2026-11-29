@@ -32,6 +32,20 @@ bool elapsed(uint32_t nowMs, uint32_t sinceMs, uint32_t durationMs) {
 /// A force the rest of the code can work with: not NaN, not infinite, not absurd.
 bool usable(float value) { return value == value && absf(value) < kNoLimit * 0.5f; }
 
+/// The phase a member's load calls for, given the phase it is in now (for the hysteresis).
+/// Kept out of line: inlined into both callers it costs an AVR about 120 bytes of flash.
+ITRUSS_NOINLINE uint8_t phaseFor(float u, uint8_t current, const Behavior& behavior) {
+  if (u >= behavior.criticalRatio) return kMemberCritical;
+  if (u >= behavior.warnRatio) {
+    return (current == kMemberCritical && u >= behavior.criticalRatio - kPhaseHysteresis)
+               ? (uint8_t)kMemberCritical
+               : (uint8_t)kMemberWarning;
+  }
+  return (current != kMemberOk && u >= behavior.warnRatio - kPhaseHysteresis)
+             ? (uint8_t)kMemberWarning
+             : (uint8_t)kMemberOk;
+}
+
 }  // namespace
 
 Behavior::Behavior()
@@ -60,6 +74,7 @@ Structure::Structure(const StructureStorage& storage)
       refreshHook_(nullptr),
       lastUpdate_(0),
       stateSince_(0),
+      collapsedAt_(0),
       quietSince_(0),
       holdOffSince_(0),
       holdOffMs_(0),
@@ -140,10 +155,12 @@ void Structure::enterState(uint8_t state, uint32_t nowMs) {
     // However a heal ends - by running its course or by a sensor fault cutting in - no
     // member may be left half-welded: nothing else would ever take it out of that phase,
     // and a member in it neither warns nor snaps.
+    // A welded member that is already under load goes straight to the phase its load calls
+    // for, so that a warning pulse does not skip a frame.
     for (uint8_t m = 0; m < memberCount_; ++m) {
       MemberState& s = storage_.memberStates[m];
       if (s.phase == kMemberHealing) {
-        s.phase = kMemberOk;
+        s.phase = phaseFor(s.utilization, kMemberOk, behavior_);
         s.phaseSince = nowMs;
       }
     }
@@ -220,6 +237,7 @@ void Structure::resetRuntime(uint32_t nowMs) {
   brokenCount_ = 0;
   snapCount_ = 0;
   collapseOrigin_ = kNone;
+  collapsedAt_ = nowMs;
   lastSnapped_ = kNone;
   resolvePending_ = false;
   sensorsDirty_ = false;
@@ -521,17 +539,7 @@ void Structure::stepMember(uint8_t m, uint16_t dtMs, float alpha, uint32_t nowMs
 
   if (s.phase == kMemberHealing) return;
 
-  uint8_t phase;
-  if (u >= behavior_.criticalRatio) {
-    phase = kMemberCritical;
-  } else if (u >= behavior_.warnRatio) {
-    phase = (s.phase == kMemberCritical && u >= behavior_.criticalRatio - kPhaseHysteresis)
-                ? kMemberCritical
-                : kMemberWarning;
-  } else {
-    phase = (s.phase != kMemberOk && u >= behavior_.warnRatio - kPhaseHysteresis) ? kMemberWarning
-                                                                                    : kMemberOk;
-  }
+  const uint8_t phase = phaseFor(u, s.phase, behavior_);
   if (phase != s.phase) {
     const bool startedComplaining = s.phase == kMemberOk;
     s.phase = phase;
@@ -539,8 +547,9 @@ void Structure::stepMember(uint8_t m, uint16_t dtMs, float alpha, uint32_t nowMs
     if (startedComplaining) emit(kEventWarning, m, 0, nowMs);
   }
 
+  // Not while healing or collapsed, nor during a sensor fault: the loads are unknown then.
   const bool canSnap = behavior_.snapEnabled && state_ != kStateHealing &&
-                       state_ != kStateCollapsed && !holdOff_;
+                       state_ != kStateCollapsed && state_ != kStateFault && !holdOff_;
   if (!canSnap) {
     s.overMs = 0;
     return;
@@ -602,8 +611,11 @@ void Structure::update(uint32_t nowMs) {
     } else {
       collapsed = behavior_.directCollapseCount > 0 && brokenCount_ >= behavior_.directCollapseCount;
     }
-    if (collapsed && state_ != kStateCollapsed) {
+    // During a sensor fault the fault stays on show: when it clears, modelRefresh() finds the
+    // wreck and goes to Collapsed from there.
+    if (collapsed && state_ != kStateCollapsed && state_ != kStateFault) {
       collapseOrigin_ = lastSnapped_;
+      collapsedAt_ = nowMs;
       enterState(kStateCollapsed, nowMs);
       emit(kEventCollapse, lastSnapped_, 0, nowMs);
     }

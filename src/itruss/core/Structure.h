@@ -238,6 +238,11 @@ class Structure {
   float inputLevel() const { return inputLevel_; }
   float quietForce() const { return quietForce_; }
   uint8_t collapseOrigin() const { return collapseOrigin_; }
+  /**
+   * When the structure collapsed. Unlike stateSince(), not moved when a sensor fault comes
+   * and goes over the wreck: the collapse is not shown twice.
+   */
+  uint32_t collapseSince() const { return collapsedAt_; }
   uint16_t snapCount() const { return snapCount_; }
   float capacity(uint8_t member, bool tension) const;
 
@@ -286,6 +291,7 @@ class Structure {
 
   uint32_t lastUpdate_;
   uint32_t stateSince_;
+  uint32_t collapsedAt_;
   uint32_t quietSince_;
   uint32_t holdOffSince_;
   uint32_t holdOffMs_;

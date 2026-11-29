@@ -105,7 +105,7 @@ struct LedPins {
 struct LedState {
   uint8_t level[3];  ///< requested brightness of red, green, blue
   uint8_t lit;       ///< software-dimmed pins: bit c set while channel c is on
-  int32_t owed[3];   ///< light owed to (positive) or by (negative) each channel, level x 16 us
+  int32_t owed[3];   ///< light owed to (positive) or by (negative) each channel, level x us
 };
 
 /**
@@ -180,16 +180,14 @@ class DiscreteLedSink : public PixelSink {
 
   /** Software dimming of the pins without PWM. Call on every pass of loop(). */
   void service() {
-    // Time since the last call, in steps of 16 microseconds; what is left over counts next
-    // time, and a pause of more than 16 ms (the sketch was busy elsewhere) counts as 16 ms.
+    // Time since the last call, in microseconds, all of it booked to the state the pins have
+    // had since then; a pause of more than 16 ms (the sketch was busy elsewhere) counts as
+    // 16 ms.
     const uint16_t now = (uint16_t)micros();
-    uint16_t steps = (uint16_t)((uint16_t)(now - lastUs_) >> 4);
-    if (steps == 0) return;
-    lastUs_ = (uint16_t)(lastUs_ + (uint16_t)(steps << 4));
-    if (steps > 1000u) {
-      steps = 1000u;
-      lastUs_ = now;
-    }
+    uint16_t elapsedUs = (uint16_t)(now - lastUs_);
+    if (elapsedUs == 0) return;
+    lastUs_ = now;
+    if (elapsedUs > 16000u) elapsedUs = 16000u;
     for (uint8_t i = 0; i < count_; ++i) {
       LedState& s = state_[i];
       for (uint8_t c = 0; c < 3; ++c) {
@@ -199,7 +197,7 @@ class DiscreteLedSink : public PixelSink {
         // call, minus what it gave; the pin is on while light is owed.
         const uint8_t bit = (uint8_t)(1u << c);
         const int32_t gave = (s.lit & bit) != 0 ? (int32_t)255 : (int32_t)0;
-        s.owed[c] += ((int32_t)s.level[c] - gave) * (int32_t)steps;
+        s.owed[c] += ((int32_t)s.level[c] - gave) * (int32_t)elapsedUs;
         const bool on = s.level[c] == 255 || (s.level[c] != 0 && s.owed[c] > 0);
         s.lit = on ? (uint8_t)(s.lit | bit) : (uint8_t)(s.lit & (uint8_t)~bit);
         digitalWrite(pin, on != activeLow_ ? HIGH : LOW);

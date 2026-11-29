@@ -457,6 +457,30 @@ TEST(hx711_first_conversions_after_power_up_are_not_handed_out) {
   CHECK_EQ(other.chips[0].powerCycles, 1);
 }
 
+TEST(hx711_an_amplifier_that_comes_back_settles_as_after_power_up) {
+  // An amplifier that was out (a loose wire, a supply that came up after begin()) may have
+  // been reset: its first conversion is then measured at the power-on input, and at gain 64
+  // or 32 its output needs four more to settle. Five go by at those gains (it used to be
+  // three), three at gain 128.
+  const int gains[] = {128, 64, 32};
+  const int firstAfterMs[] = {300, 500, 500};
+  for (int i = 0; i < 3; ++i) {
+    BankRig rig(1, true);
+    rig.chips[0].value = 777;
+    rig.chips[0].connected = false;
+    rig.bank.begin((uint8_t)gains[i], 0);
+    rig.run(1000);
+    CHECK(rig.bank.timedOut(0));
+    rig.chips[0].connected = true;  // it has a conversion waiting, then one every 100 ms
+    const uint32_t start = rig.board.millis();
+    while (!rig.bank.takeFresh(0) && rig.board.millis() - start < 3000) rig.run(1);
+    CHECK_NEAR((int)(rig.board.millis() - start), firstAfterMs[i], 15);
+    CHECK_EQ(rig.bank.raw(0), 777);
+    CHECK(!rig.bank.timedOut(0));
+    CHECK_EQ(rig.violations(), 0);
+  }
+}
+
 TEST(hx711_a_flaky_amplifier_does_not_slow_its_neighbour_down) {
   // Two amplifiers on one clock. The data wire of the second has a loose contact: it is
   // made for 120 ms out of every 650. Every answer used to put it back in good standing,

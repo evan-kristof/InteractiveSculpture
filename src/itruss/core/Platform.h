@@ -43,6 +43,13 @@
 #define ITRUSS_STR(literal) (literal)
 #endif
 
+/** Keeps a function out of line where inlining it into several callers would cost flash. */
+#if defined(__GNUC__)
+#define ITRUSS_NOINLINE __attribute__((noinline))
+#else
+#define ITRUSS_NOINLINE
+#endif
+
 namespace itruss {
 
 /** Pointer to a string created with ITRUSS_STR(); read it with ITRUSS_FLASH_U8(). */

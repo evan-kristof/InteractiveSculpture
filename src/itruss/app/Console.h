@@ -72,6 +72,15 @@ class Console : public EventListener {
   /** Run one command line as if it had been typed. */
   void execute(const char* line, uint32_t nowMs);
 
+  /**
+   * Finish a telemetry line that is half sent (waiting for the port if it has to). Call it
+   * before the sketch prints anything of its own to the console's port, so that nothing
+   * lands in the middle of a line.
+   */
+  void finishTelemetry() {
+    if (part_ != 0) sendTelemetry(true);
+  }
+
   void onEvent(const Event& event, uint32_t nowMs);
 
  private:
@@ -80,9 +89,6 @@ class Console : public EventListener {
   void printStructure();
   void printWatch();
   bool sendTelemetry(bool all);
-  void finishTelemetry() {
-    if (part_ != 0) sendTelemetry(true);
-  }
   void reply(FlashString message);
   SettingsTargets settingsTargets() const;
 

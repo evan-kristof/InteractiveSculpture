@@ -444,6 +444,68 @@ TEST(lights_never_flash_more_than_three_times_a_second) {
     }
   }
 
+  // ---- a push that grows until something gives: the members beside the one that breaks
+  //      are pulsing when the structure comes down, and the collapse must not add enough to
+  //      that pulse to make more than three flashes in the second (with and without a power
+  //      budget; the configuration of ClassicTriangle) ----
+  {
+    int pushes = 0;
+    for (float share : {0.70f, 0.80f, 0.90f, 0.95f}) {
+      for (uint32_t rampMs : {1000u, 1750u, 3000u, 6000u}) {
+        for (uint16_t budget : {(uint16_t)0, (uint16_t)1500}) {
+          DirectSculpture<3> direct;
+          fakes::PixelBuffer px(36);
+          direct.attachPixels(&px);
+          direct.lights().mapEvenly(3, 12);
+          direct.lights().config().maxMilliamps = budget;
+          direct.setCapacityAll(10.0f, 10.0f);
+          direct.behavior().directCollapseCount = 1;
+          direct.begin(0);
+          uint32_t now = 0;
+          FlashMeter flashes(direct.lights(), 3, px.pixelCount());
+          // The push starts once the power-up sweep is over.
+          meter(flashes, direct, px, now, 2000 + rampMs + 6000, [&](uint32_t t) {
+            const uint32_t into = t > 2000 ? t - 2000 : 0;
+            const float f = into < rampMs ? 13.0f * (float)into / (float)rampMs : 13.0f;
+            const bool down = direct.structure().state() == kStateCollapsed ||
+                              direct.structure().state() == kStateHealing;
+            float forces[3] = {-f, -share * f, 0.5f * f};
+            if (down) forces[0] = forces[1] = forces[2] = 0.0f;  // the visitor lets go
+            direct.structure().injectMemberForces(forces);
+          });
+          CHECK(flashes.worstSwingsPerSecond(kMostSwings) <= kMostSwings);
+          ++pushes;
+        }
+      }
+    }
+    CHECK_EQ(pushes, 32);
+  }
+
+  // ---- the hardware alarm raised just after a collapse ----
+  for (uint32_t delay : {200u, 320u, 400u, 500u}) {
+    DirectSculpture<3> direct;
+    fakes::PixelBuffer px(36);
+    direct.attachPixels(&px);
+    direct.lights().mapEvenly(3, 12);
+    direct.setCapacityAll(10.0f, 10.0f);
+    direct.behavior().directCollapseCount = 1;
+    direct.begin(0);
+    uint32_t now = 0;
+    uint32_t collapsedAt = 0;
+    FlashMeter flashes(direct.lights(), 3, px.pixelCount());
+    meter(flashes, direct, px, now, 8000, [&](uint32_t t) {  // after the power-up sweep
+      float forces[3] = {4.0f, 3.0f, 2.0f};
+      if (t >= 3000 && t < 3500) forces[0] = 14.0f;
+      if (collapsedAt == 0 && direct.structure().state() == kStateCollapsed) collapsedAt = t;
+      direct.structure().setAlarm(collapsedAt != 0 && t >= collapsedAt + delay &&
+                                  t < collapsedAt + delay + 1500);
+      if (t >= 3500) forces[0] = forces[1] = forces[2] = 0.0f;
+      direct.structure().injectMemberForces(forces);
+    });
+    CHECK(collapsedAt != 0);
+    CHECK(flashes.worstSwingsPerSecond(kMostSwings) <= kMostSwings);
+  }
+
   // ---- the bridge: 23 members, ten LEDs each; damage, collapse from one end, heal ----
   {
     Sculpture<12, 23, 5, 5> bridge;
@@ -464,6 +526,57 @@ TEST(lights_never_flash_more_than_three_times_a_second) {
     meter(flashes, bridge, px, now, 9000, [&](uint32_t) { bridge.structure().injectLoads(none); });
     CHECK_EQ(bridge.structure().state(), kStateRest);
     CHECK(flashes.worstSwingsPerSecond(kMostSwings) <= kMostSwings);
+  }
+
+  // ---- the bridge on the power budget of PrattBridge (6000 mA), a push that grows at one
+  //      load point until a member breaks: the broken member's recoil must not be pumped up
+  //      and down by the limiter while the rest of the strip flashes ----
+  for (uint8_t at = 0; at < 5; ++at) {
+    for (float rate : {20.0f, 40.0f, 80.0f}) {
+      Sculpture<12, 23, 5, 5> bridge;
+      fakes::PixelBuffer px(230);
+      presets::pratt(bridge.truss(), 6, 0.30f, 0.30f, true);
+      bridge.truss().setCapacityBySlenderness(40.0f, 18.0f, 0.30f);
+      bridge.attachPixels(&px);
+      bridge.lights().mapEvenly(23, 10);
+      bridge.lights().config().maxMilliamps = 6000;
+      CHECK_EQ(bridge.begin(0), kConfigOk);
+      uint32_t now = 0;
+      bool released = false;
+      FlashMeter flashes(bridge.lights(), 23, px.pixelCount());
+      meter(flashes, bridge, px, now, 12000, [&](uint32_t t) {
+        float loads[5] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+        if (bridge.structure().brokenCount() > 0) released = true;
+        if (!released) loads[at] = rate * (float)t / 1000.0f;
+        bridge.structure().injectLoads(loads);
+      });
+      CHECK(released);
+      CHECK(flashes.worstSwingsPerSecond(kMostSwings) <= kMostSwings);
+    }
+  }
+
+  // ---- the same bridge on a power budget that the white flashes run into: the limiter
+  //      must not pass one member's flash on to all the others ----
+  {
+    Sculpture<12, 23, 5, 5> bridge;
+    fakes::PixelBuffer px(230);
+    presets::pratt(bridge.truss(), 6, 0.30f, 0.30f, true);
+    bridge.truss().setCapacityBySlenderness(40.0f, 18.0f, 0.30f);
+    bridge.attachPixels(&px);
+    bridge.lights().mapEvenly(23, 10);
+    bridge.lights().config().maxMilliamps = 1500;  // a third of what a white strip draws
+    CHECK_EQ(bridge.begin(0), kConfigOk);
+    uint32_t now = 0;
+    FlashMeter flashes(bridge.lights(), 23, px.pixelCount());
+    const float push[5] = {0.0f, 0.0f, 22.0f, 0.0f, 0.0f};
+    const float wreck[5] = {400.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    const float none[5] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    meter(flashes, bridge, px, now, 4000, [&](uint32_t) { bridge.structure().injectLoads(push); });
+    meter(flashes, bridge, px, now, 4000, [&](uint32_t) { bridge.structure().injectLoads(wreck); });
+    CHECK_EQ(bridge.structure().state(), kStateCollapsed);
+    meter(flashes, bridge, px, now, 9000, [&](uint32_t) { bridge.structure().injectLoads(none); });
+    CHECK(flashes.worstSwingsPerSecond(kMostSwings) <= kMostSwings);
+    CHECK(bridge.lights().lastMilliamps() <= 1500);
   }
 }
 

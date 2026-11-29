@@ -94,6 +94,7 @@ class Hx711Bank {
   bool firstOfGroup(uint8_t channel) const;
   void readGroup(uint8_t clockPin, uint32_t nowMs);
   void pulse(uint8_t clockPin);
+  uint8_t trustAfter() const;
 
   Hal& hal_;
   Hx711Channel* channels_;

@@ -7,8 +7,9 @@
  * you like in your own sketch.
  *
  * The defaults stay off the pins that bite: serial pins 0 and 1 on classic
- * Arduinos, the flash, PSRAM, boot-strapping and input-only pins of the ESP32
- * family (a C3 has too few pins to avoid them all; see its comment), and the
+ * Arduinos, the flash, PSRAM, boot-strapping and input-only pins of the ESP32,
+ * ESP32-S3 and ESP32-C3 (a C3 has too few pins to avoid them all; see its comment;
+ * other ESP32 chips have no defaults: a sketch names its own pins there), and the
  * I2C pins of the Uno, Nano, Mega and Raspberry Pi Pico. They do NOT keep clear
  * of I2C on the Leonardo and Micro (D2, D3) or the ESP8266 (GPIO4, GPIO5), where
  * a default load-cell pin is also a default I2C pin. The library uses no I2C; if
@@ -62,7 +63,7 @@
 #define ITRUSS_DEFAULT_HX_MAX 5
 #define ITRUSS_DEFAULT_DF_TX 2   /* idles high, as GPIO2 must be at start-up */
 #define ITRUSS_DEFAULT_DF_RX 8   /* not used by the driver; the LED on many C3 boards */
-#else
+#elif defined(CONFIG_IDF_TARGET_ESP32)
 #define ITRUSS_BOARD_NAME "ESP32"
 #define ITRUSS_DEFAULT_PIXELS 13 /* not 16 or 17: WROVER modules use those for their PSRAM */
 #define ITRUSS_DEFAULT_BUZZER 25
@@ -72,6 +73,17 @@
 #define ITRUSS_DEFAULT_HX_MAX 6
 #define ITRUSS_DEFAULT_DF_TX 4
 #define ITRUSS_DEFAULT_DF_RX 35  /* input-only pin; the driver only sends */
+#else
+// ESP32-S2, C6, H2, P4 and later chips: their flash and USB pins sit where the pins above
+// are, and some of those pins do not exist. Nothing here is tested on them. Define
+// ITRUSS_PIN_PIXELS, ITRUSS_PIN_BUZZER, ITRUSS_PIN_BUTTON, ITRUSS_PIN_HX_CLOCK and
+// ITRUSS_PIN_HX_DATA (and ITRUSS_PIN_DF_TX and ITRUSS_PIN_DF_RX for a DFPlayer) before
+// including InteractiveTruss.h.
+#define ITRUSS_BOARD_NAME "ESP32 (other)"
+#if !defined(ITRUSS_PIN_PIXELS) || !defined(ITRUSS_PIN_BUZZER) || !defined(ITRUSS_PIN_BUTTON) || \
+    !defined(ITRUSS_PIN_HX_CLOCK) || !defined(ITRUSS_PIN_HX_DATA)
+#error "No default pins for this ESP32 chip: define ITRUSS_PIN_... first (see docs/BOARDS.md)"
+#endif
 #endif
 // A DFPlayer on Serial1 needs pins named here: the core's own defaults for Serial1 are the
 // flash pins (core 2.x) or pins this profile already uses (core 3.x).
@@ -133,6 +145,14 @@
 #define ITRUSS_BOARD_NAME "megaAVR"
 #define ITRUSS_DEFAULT_3V3 0
 #define ITRUSS_DEFAULT_BIG 1
+#elif defined(TEENSYDUINO) && defined(__AVR__)
+#define ITRUSS_BOARD_NAME "Teensy 2.0" /* or Teensy++ 2.0: 5 V AVR boards */
+#define ITRUSS_DEFAULT_3V3 0
+#if defined(__AVR_ATmega32U4__)
+#define ITRUSS_DEFAULT_BIG 0
+#else
+#define ITRUSS_DEFAULT_BIG 1
+#endif
 #elif defined(TEENSYDUINO)
 #define ITRUSS_BOARD_NAME "Teensy"
 #define ITRUSS_DEFAULT_3V3 1

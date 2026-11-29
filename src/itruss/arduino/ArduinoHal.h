@@ -71,8 +71,9 @@ class BuzzerAudio : private TonePin, public ToneSequencer {
   explicit BuzzerAudio(uint8_t pin) : TonePin(pin), ToneSequencer(static_cast<TonePin&>(*this)) {}
 };
 
-// The pin of Timer 1's output A on the classic AVR boards.
-#if !defined(ITRUSS_BUZZER_USE_TONE)
+// The pin of Timer 1's output A on the classic AVR boards (not on a Teensy 2.0, whose
+// ATmega32U4 has its own pin numbering: there it is tone()).
+#if !defined(ITRUSS_BUZZER_USE_TONE) && !defined(TEENSYDUINO)
 #if defined(__AVR_ATmega328P__) || defined(__AVR_ATmega328__) || defined(__AVR_ATmega168__) || \
     defined(__AVR_ATmega168P__) || defined(__AVR_ATmega32U4__)
 #define ITRUSS_TIMER1_PIN 9  /* Uno, Nano, Pro Mini, Leonardo, Micro */
@@ -142,6 +143,10 @@ class FixedTonePin : public ToneOutput {
     if (!playing_) return;
     TCCR1B = 0;
     TCCR1A = savedA_;  // output A disconnected again: the pin goes back to LOW
+    // The tone left the counter anywhere up to OCR1A; in the core's 8-bit PWM mode a count
+    // above 255 would run on to 65535 first, and PWM on the timer's other pin would stall
+    // for up to a quarter of a second.
+    TCNT1 = 0;
     TCCR1B = savedB_;
     playing_ = false;
   }
@@ -163,7 +168,7 @@ class FixedTonePin : public ToneOutput {
  * on pin 11 (the board profiles' defaults), the 16-bit Timer 1 makes the tone by itself. No
  * interrupt routine is involved, so the tone stays clean while the LED strip is being
  * written (which holds interrupts off for 30 microseconds per LED), and the sketch is about
- * 1 to 1.5 KB smaller than with tone() (measured: 1060 bytes on an Uno, 1548 to 1550 on a Mega).
+ * 1 to 1.5 KB smaller than with tone() (measured: 1044 bytes on an Uno, 1532 to 1534 on a Mega).
  * The timer is borrowed while a tone sounds and put back as it was afterwards; in the
  * meantime analogWrite() stops on the other pin the core drives from Timer 1: 10 on an Uno,
  * Nano or Leonardo, 12 on a Mega (the core runs the Mega's pin 13 from Timer 0). The Servo
@@ -187,17 +192,20 @@ class StreamPort : public TextPort, public ByteSink {
   void writeByte(uint8_t value) { stream_.write(value); }
   void writeBytes(const uint8_t* data, uint8_t length) { stream_.write(data, length); }
   /**
-   * Room in the port's send buffer. A stream that has no buffer to speak of
-   * (SoftwareSerial, for one) always answers 0; it is recognised by never having answered
-   * anything else, and reported as "cannot tell".
+   * Room in the port's send buffer, or -1 for "cannot tell". Some streams have no buffer
+   * to speak of and answer a fixed 0 or 1 (AVR SoftwareSerial, EspSoftwareSerial, the Pico
+   * core's Serial1 and Serial2, whose answer is "the hardware FIFO has a free byte"). A
+   * stream that has never reported room for a few dozen bytes is taken to be one of those,
+   * and written to at once, as before telemetry was paced.
    */
   int writeRoom() {
     const int room = stream_.availableForWrite();
     if (room > most_) most_ = room;
-    return most_ > 0 ? room : -1;
+    return most_ >= kUsefulRoom ? room : -1;
   }
 
  private:
+  static const int kUsefulRoom = 32;  // more than the longest piece the console sends at once
   Stream& stream_;
   int most_;
 };

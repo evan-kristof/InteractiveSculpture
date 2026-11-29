@@ -32,9 +32,11 @@ const uint8_t kSettleDefault = 2;
 const uint8_t kSettleOtherInput = 5;
 /// How late a conversion may be before its channel loses its standing (two and a half
 /// periods at 10 samples per second), and how many conversions in a row, no further apart
-/// than that, it then takes to be trusted again.
+/// than that, it then takes to be trusted again (at gain 64 or 32 as many as after
+/// power-up: see trustAfter()).
 const uint16_t kLateMs = 250;
 const uint8_t kTrustConversions = 3;
+static_assert(kSettleOtherInput >= kTrustConversions, "settling must not shorten probation");
 
 }  // namespace
 
@@ -62,6 +64,13 @@ bool Hx711Bank::firstOfGroup(uint8_t channel) const {
     if (channels_[j].clockPin == channels_[channel].clockPin) return false;
   }
   return true;
+}
+
+// A channel that lost its standing may have lost power as well (a loose supply wire, a
+// supply that came up after begin()). It then starts again at the power-on input, and at
+// gain 64 or 32 it needs as many conversions to settle as after begin().
+uint8_t Hx711Bank::trustAfter() const {
+  return extraPulses_ == 1 ? kTrustConversions : kSettleOtherInput;
 }
 
 void Hx711Bank::pulse(uint8_t clockPin) {
@@ -100,7 +109,7 @@ void Hx711Bank::readGroup(uint8_t clockPin, uint32_t nowMs) {
     const bool inARow = (uint32_t)(nowMs - channel.lastSeen) < kLateMs;
     channel.lastSeen = nowMs;
     if (channel.flags & kFlagLate) {
-      if (!inARow) channel.skip = kTrustConversions;
+      if (!inARow) channel.skip = trustAfter();
     } else {
       channel.lastData = nowMs;
     }
@@ -141,7 +150,7 @@ uint8_t Hx711Bank::poll(uint32_t nowMs) {
       if (silent) channel.flags = (uint8_t)(channel.flags | kFlagTimedOut);
       if ((silent || late) && !(channel.flags & kFlagLate)) {
         channel.flags = (uint8_t)(channel.flags | kFlagLate);
-        channel.skip = kTrustConversions;
+        channel.skip = trustAfter();
       }
       if (!(channel.flags & kFlagLate)) ++waiting;
     }

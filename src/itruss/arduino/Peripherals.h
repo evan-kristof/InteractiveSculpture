@@ -65,12 +65,14 @@ class LcdDisplay : public CharDisplay {
 /**
  * Settings storage in the board's EEPROM (or its flash emulation).
  *
- * On the cores that keep the "EEPROM" in flash (ESP32, ESP8266, RP2040, STM32) the bytes are
- * collected in RAM and written in one go by commit(), which Settings::save() calls at the end.
+ * On the cores that keep the "EEPROM" in flash (ESP32, ESP8266, RP2040, and the STM32 chips
+ * without a data EEPROM) the bytes are collected in RAM and written in one go by commit(),
+ * which Settings::save() calls at the end. STM32L0 and L1 chips have a real data EEPROM
+ * (DATA_EEPROM_BASE), which takes the bytes one at a time.
  */
 class BoardStorage : public Storage {
  public:
-#if defined(ARDUINO_ARCH_STM32)
+#if defined(ARDUINO_ARCH_STM32) && !defined(DATA_EEPROM_BASE)
   // The STM32 core's EEPROM.write() erases and rewrites a whole flash sector for every byte:
   // saving a record that way freezes the board for many seconds and wears the sector out.
   // Its buffered calls do the erase once, in commit().
@@ -114,7 +116,7 @@ class BoardStorage : public Storage {
 #endif
   static bool persistent() { return true; }
 
-#if defined(ARDUINO_ARCH_STM32)
+#if defined(ARDUINO_ARCH_STM32) && !defined(DATA_EEPROM_BASE)
  private:
   void fill() {
     if (filled_) return;

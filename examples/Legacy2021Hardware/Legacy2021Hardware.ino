@@ -33,8 +33,9 @@
  *
  * This sketch models the triangle as standing on a pin at one end and a roller at the other
  * (free to spread), and fits the three readings to that. If your sculpture is held
- * differently, run ClassicTriangle's direct mode on these pins instead: every member then
- * simply shows what its own cell reads.
+ * differently, use direct mode instead: replace the Sculpture<> below with a
+ * DirectSculpture<kMembers> and the preset with sculpture.setCapacityAll(), as in
+ * ClassicTriangle, and every member simply shows what its own cell reads.
  */
 #include <InteractiveTruss.h>
 #include <LiquidCrystal.h>
@@ -113,6 +114,7 @@ void calibrateAgainstKnownWeight(uint32_t now) {
     const float expected = kKnownWeight * sculpture.structure().solver().influence(member, 0);
     if (!cells.calibrate(cell, expected, now)) {
       allDone = false;  // not answering, or reading too close to zero: is the weight on?
+      console.finishTelemetry();  // never in the middle of a telemetry line
       Serial.print(F("cell "));
       Serial.print(cell + 1);
       Serial.println(F(" not calibrated: hang the known weight from the apex first"));
